@@ -18,8 +18,6 @@ else:
 BUCKET = "hcp-openaccess"
 PREFIX = "HCP_1200/"
 REGION = "us-east-1"
-DESTINATION = Path("/home/jc4557/scratch/hcpya/bids")
-FREESURFER_DESTINATION = DESTINATION.parent / "freesurfer"
 CREDENTIALS_FILE = Path.home() / ".aws" / "credentials"
 
 
@@ -63,7 +61,7 @@ def sync_subject(s3, subject, args, transfer_config):
             (f"{subject}/{path}", args.destination / subject / path)
             for path in SUBJECT_FILES
         )
-    freesurfer_root = FREESURFER_DESTINATION / f"sub-{subject}"
+    freesurfer_root = args.destination.parent / "freesurfer" / f"sub-{subject}"
     files.extend(
         (f"{subject}/T1w/{subject}/{path}", freesurfer_root / path)
         for path in FREESURFER_FILES
@@ -112,7 +110,7 @@ def main():
     parser.add_argument(
         "--freesurfer-only",
         action="store_true",
-        help=f"download only the FreeSurfer inputs to {FREESURFER_DESTINATION}",
+        help="download only the FreeSurfer inputs to the freesurfer directory beside --destination",
     )
     parser.add_argument(
         "--workers",
