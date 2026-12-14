@@ -1,5 +1,6 @@
 """Exercise the submit CLI and the Python script Slurm receives."""
 
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+from neuroimaging.slurm.state import ArrayPlan
 
 
 FAKE_EXTERNAL = r'''
@@ -123,6 +126,41 @@ class SlurmTest(unittest.TestCase):
         self.assertIn(f"{cache}:{target}", binds)
         env_index = command.index(f"TEMPLATEFLOW_HOME={target}")
         self.assertEqual(command[env_index - 1], "--env")
+
+    def test_submission_timestamp_for_each_pipeline(self):
+        (self.base / "bids/sub-001").mkdir(parents=True)
+        cases = {
+            "qsiprep": (
+                "--qsiprep-sif", self.root / "qsiprep.sif",
+                "--qsirecon-sif", self.root / "qsirecon.sif",
+            ),
+            "fmriprep": (
+                "--fmriprep-sif", self.root / "fmriprep.sif",
+                "--xcpd-sif", self.root / "xcpd.sif",
+            ),
+            "freesurfer": (),
+        }
+        for pipeline, options in cases.items():
+            with self.subTest(pipeline=pipeline):
+                before = datetime.now().astimezone()
+                self.submit(pipeline, "001", *options)
+                after = datetime.now().astimezone()
+                [path] = (self.base / "logs").rglob(f"array_{pipeline}_*.json")
+                data = json.loads(path.read_text())
+                self.assertEqual(next(iter(data)), "submitted_at")
+                timestamp = datetime.fromisoformat(data["submitted_at"])
+                self.assertEqual(
+                    data["submitted_at"], timestamp.astimezone().isoformat(timespec="microseconds"),
+                )
+                self.assertLessEqual(before, timestamp)
+                self.assertLessEqual(timestamp, after)
+
+                # Already queued workers can receive a plan written before this field existed.
+                del data["submitted_at"]
+                path.write_text(json.dumps(data))
+                legacy_plan = ArrayPlan.read(path)
+                self.assertEqual(legacy_plan.subjects, ["001"])
+                self.assertIsNone(legacy_plan.submitted_at)
 
     def test_qsirecon_only_uses_derivatives_and_keeps_queued_subject_indices(self):
         prep = self.base / "qsiprep"

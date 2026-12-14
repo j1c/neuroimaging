@@ -69,8 +69,10 @@ and Slurm, pass the same `--templateflow-home PATH` to both commands.
 
 See `neuroimaging-slurm --help` for work directory and email overrides.
 
-Arrays read a separate JSON plan in `BASE_DIR/logs/` for each submission,
-including the subject order. Keep the plan, checkout and Python environment
+Each array submission writes a JSON plan under `BASE_DIR/logs/`. Its first
+field, `submitted_at`, records the submission host's local date and time with
+its UTC offset just before `sbatch` runs. The plan also records the subject
+order. Keep the plan, checkout and Python environment
 accessible until the array and any requeues finish. Existing stage-specific
 `completed_*.txt` logs are reused when submitting to the same dataset. The
 submit command prints the Slurm job ID and log pattern. Use `squeue -j JOB_ID`

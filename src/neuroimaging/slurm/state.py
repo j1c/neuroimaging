@@ -2,7 +2,8 @@
 
 import fcntl
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
@@ -10,6 +11,7 @@ from typing import Any
 
 @dataclass
 class ArrayPlan:
+    submitted_at: str | None = field(default=None, kw_only=True)
     pipeline: str
     group: str
     site: str
@@ -25,6 +27,7 @@ class ArrayPlan:
             mode="w", encoding="utf-8", dir=log_dir,
             prefix=f"array_{self.pipeline}_", suffix=".json", delete=False,
         ) as stream:
+            self.submitted_at = datetime.now().astimezone().isoformat(timespec="microseconds")
             json.dump(asdict(self), stream, indent=2)
             stream.write("\n")
         return Path(stream.name)
