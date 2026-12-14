@@ -32,15 +32,17 @@ defaults:
     # output (sub-<id>/ and sub-<id>.html). Only applies when fmriprep.run is
     # "yes"; derivatives from a skipped fMRIPrep are never deleted.
     delete_on_failure: "no"
-    # Absolute path to a fMRIPrep BIDS filter JSON. Omit or set null to skip
+    # Path to a fMRIPrep BIDS filter JSON. Omit or set null to skip
     # --bids-filter-file. Example:
-    # bids_filter_file: /home/jc4557/project/emergeprep/scripts/hbn/bids_filter.json
+    # bids_filter_file: ~/project/emergeprep/scripts/hbn/bids_filter.json
     bids_filter_file: null
-    sif: /home/jc4557/project/apptainer/fmriprep-25.2.5.sif
+    # Required when this stage runs. Set this path or pass --fmriprep-sif.
+    sif: null
   xcpd:
     # yes | no  — skip xcp_d and keep fmriprep/ derivatives
     run: "yes"
-    sif: /home/jc4557/project/apptainer/xcpd-26.2.0.sif
+    # Required when this stage runs. Set this path or pass --xcpd-sif.
+    sif: null
     # Usually fmriprep when chaining from fMRIPrep output
     input_type: fmriprep
     # Space-separated xcp_d --skip flags
@@ -54,15 +56,16 @@ defaults:
     # yes | no  — after xcp_d succeeds, delete *.nii.gz files in the func/
     # subdirectory of xcpd/sub-<id>/ to save disk space. Other files are kept.
     delete_func_niftis: "no"
-    atlas: "4S156Parcels 4S256Parcels 4S456Parcels Gordon AA424Parcels AA50Parcels AA24Parcels AA7Parcels"
-  # Used only when fmriprep.run_freesurfer is "yes"
+    atlas: "4S156Parcels 4S256Parcels 4S456Parcels Gordon"
   freesurfer:
-    # module | apptainer
+    # Required. Set this path or pass --fs-license.
+    license: null
+    # module | apptainer. Only used for recon-all.
     mode: module
     # Module name when mode is module
     module: FreeSurfer/8.0.0-centos8_x86_64
-    # Image path when mode is apptainer
-    sif: /home/jc4557/apptainer/freesurfer-8.1.0.sif
+    # Required for recon-all in Apptainer mode. Set this path or pass --freesurfer-sif.
+    sif: null
 
 groups:
   # BIDS discovery, a flat JSON list, or positional IDs use this key

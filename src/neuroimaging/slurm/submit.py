@@ -8,7 +8,6 @@ import subprocess
 import sys
 
 from .config import (
-    PIPELINE_DEFAULTS,
     GroupRecipe,
     ResolveError,
     fail,
@@ -17,11 +16,10 @@ from .config import (
 from .state import ArrayPlan, completed_subjects
 
 
-DEFAULT_PROJECT = Path("/home/jc4557/project/emergeprep")
-DEFAULT_WORK = Path("/home/jc4557/scratch/work")
+DEFAULT_WORK = Path("~/scratch/work")
 DEFAULT_TEMPLATEFLOW = {
-    "qsiprep": Path("/home/jc4557/.cache/templateflow"),
-    "fmriprep": Path("/home/jc4557/templateflow"),
+    "qsiprep": Path("~/.cache/templateflow"),
+    "fmriprep": Path("~/templateflow"),
 }
 LOG_NAMES = {
     "qsiprep": ("qsi", "qsiprep_qsirecon"),
@@ -33,7 +31,6 @@ SKIP_FLAGS = {
     "fmriprep": ("fmriprep", "xcpd"),
     "freesurfer": (),
 }
-QSI_ATLASES = ("AA24Parcels", "AA424Parcels", "AA50Parcels", "AA7Parcels")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -49,9 +46,16 @@ def build_parser() -> argparse.ArgumentParser:
     for stage in (*SKIP_FLAGS["qsiprep"], *SKIP_FLAGS["fmriprep"]):
         parser.add_argument(f"--skip-{stage}", action="store_true", help=f"Skip the {stage} stage.")
     parser.add_argument("--constraint", "--constraints", help="Override QSIPrep/QSIRecon Slurm constraints.")
-    parser.add_argument("--fs-license", type=Path, default=DEFAULT_PROJECT / "data/license.txt")
+    for stage in (*SKIP_FLAGS["qsiprep"], *SKIP_FLAGS["fmriprep"], "freesurfer"):
+        parser.add_argument(
+            f"--{stage}-sif", type=Path,
+            help=f"Container image for {stage}. Overrides {stage}.sif in the recipe.",
+        )
+    parser.add_argument(
+        "--fs-license", type=Path,
+        help="Required FreeSurfer license file. Overrides freesurfer.license in the recipe.",
+    )
     parser.add_argument("--work-dir", type=Path, default=DEFAULT_WORK)
-    parser.add_argument("--atlas-dir", type=Path, default=DEFAULT_PROJECT / "atlas")
     parser.add_argument("--templateflow-home", type=Path)
     parser.add_argument("--mail-user", default="jaewon.chung@yale.edu", help="Slurm email recipient. Pass an empty value to disable mail.")
     return parser
@@ -66,6 +70,17 @@ def require_file(path: Path | str, label: str) -> Path:
     if not result.is_file():
         fail(f"{label} file not found: {result}")
     return result
+
+
+def require_recipe_file(
+    cli_path: Path | None, recipe_path: object, flag: str, recipe_key: str,
+) -> Path:
+    path = cli_path if cli_path is not None else recipe_path
+    if path is None or (isinstance(path, str) and not path.strip()):
+        fail(f"{recipe_key} is required. Set it in the recipe or pass {flag}.")
+    if not isinstance(path, (str, Path)):
+        fail(f"{recipe_key} must be a file path.")
+    return require_file(path, recipe_key)
 
 
 def directory_bind(path: Path, *, readonly: bool = False) -> str:
@@ -90,7 +105,9 @@ def prepare_plan(args: argparse.Namespace, base: Path, recipe: GroupRecipe) -> A
     pipeline = args.pipeline
     settings = recipe.settings.copy()
     bids, fs_dir = base / "bids", base / "freesurfer"
-    license_path = require_file(args.fs_license, "FreeSurfer license")
+    license_path = require_recipe_file(
+        args.fs_license, settings.get("FS_LICENSE"), "--fs-license", "freesurfer.license",
+    )
     settings.update(BIDS_DIR=str(bids), FREESURFER_DIR=str(fs_dir), FS_LICENSE=str(license_path))
     binds = [directory_bind(fs_dir)]
     completion_name = "completed_subjects.txt"
@@ -109,11 +126,6 @@ def prepare_plan(args: argparse.Namespace, base: Path, recipe: GroupRecipe) -> A
             f"{license_path}:{license_path}:ro", f"{license_path}:/opt/freesurfer/license.txt",
             directory_bind(templateflow),
         ])
-        atlas_dir = absolute(args.atlas_dir)
-        binds.extend(
-            f"{atlas_dir / (atlas + 'N90merged')}:/atlas/qsirecon_atlases/atlas-{atlas}"
-            for atlas in QSI_ATLASES
-        )
         if settings["RUN_QSIPREP"] == "yes":
             binds.append(directory_bind(bids, readonly=True))
             gpu = settings.get("QSIPREP_GPU")
@@ -149,15 +161,16 @@ def prepare_plan(args: argparse.Namespace, base: Path, recipe: GroupRecipe) -> A
     for stage in SKIP_FLAGS[pipeline]:
         if settings[f"RUN_{stage.upper()}"] == "yes":
             key = f"{stage.upper()}_SIF"
-            settings[key] = str(require_file(
-                settings[key] or PIPELINE_DEFAULTS[pipeline][key], f"{stage} container"
+            settings[key] = str(require_recipe_file(
+                getattr(args, f"{stage}_sif"), settings.get(key), f"--{stage}-sif", f"{stage}.sif",
             ))
     if pipeline == "freesurfer" or settings.get("RUN_FREESURFER") == "yes":
         if settings["FS_MODE"] not in {"module", "apptainer"}:
             fail(f"freesurfer.mode must be 'module' or 'apptainer', got {settings['FS_MODE']!r}.")
         if settings["FS_MODE"] == "apptainer":
-            sif = settings["FS_SIF"] or PIPELINE_DEFAULTS[pipeline]["FS_SIF"]
-            settings["FS_SIF"] = str(require_file(sif, "FreeSurfer container"))
+            settings["FS_SIF"] = str(require_recipe_file(
+                args.freesurfer_sif, settings.get("FS_SIF"), "--freesurfer-sif", "freesurfer.sif",
+            ))
 
     settings["BINDS"] = ",".join(binds)
     settings["CPUS"] = positive_int(settings["CPUS"], "slurm.cpus")

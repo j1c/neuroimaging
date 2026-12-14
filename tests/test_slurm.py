@@ -90,11 +90,12 @@ class SlurmTest(unittest.TestCase):
         for image in ("qsiprep", "qsirecon", "fmriprep", "xcpd", "freesurfer"):
             (self.root / f"{image}.sif").touch()
 
-    def submit(self, pipeline, *args, expected=0):
+    def submit(self, pipeline, *args, expected=0, include_license=True):
+        license_args = ["--fs-license", str(self.license)] if include_license else []
         result = subprocess.run(
             [
                 sys.executable, "-m", "neuroimaging.slurm.submit", pipeline, str(self.base),
-                "--fs-license", str(self.license), "--templateflow-home", str(self.templateflow),
+                *license_args, "--templateflow-home", str(self.templateflow),
                 "--work-dir", str(self.work), "--mail-user=", *args,
             ],
             env=self.env, capture_output=True, text=True,
@@ -127,6 +128,8 @@ class SlurmTest(unittest.TestCase):
         config = self.root / "recon.yaml"
         config.write_text(f"""
 defaults:
+  freesurfer:
+    license: {self.license}
   qsiprep:
     run: no
   qsirecon:
@@ -134,9 +137,9 @@ defaults:
 groups:
   default: {{}}
 """)
-        self.submit("qsiprep", "--config", str(config))
+        self.submit("qsiprep", "--config", str(config), include_license=False)
         (prep / "sub-001").mkdir()
-        self.submit("qsiprep", "--config", str(config), "--skip-qsiprep")
+        self.submit("qsiprep", "--skip-qsiprep", "--qsirecon-sif", str(self.root / "qsirecon.sif"))
         self.worker(0, 1)
         [command] = self.calls("apptainer")
         self.assertEqual(command[command.index("--participant-label") + 1], "004")
@@ -249,3 +252,48 @@ groups:
         self.assertIn("QSIPrep derivatives directory not found", result.stderr)
         self.assertFalse(self.events.exists())
         self.assertFalse((self.base / "qsiprep").exists())
+
+    def test_missing_required_paths_fail_before_submission(self):
+        (self.base / "bids/sub-001").mkdir(parents=True)
+        (self.base / "qsiprep/sub-001").mkdir(parents=True)
+        result = self.submit("freesurfer", include_license=False, expected=1)
+        self.assertIn("freesurfer.license is required", result.stderr)
+        self.assertIn("--fs-license", result.stderr)
+
+        config = self.root / "fs.yaml"
+        config.write_text("defaults:\n  freesurfer:\n    mode: apptainer\ngroups:\n  default: {}\n")
+        cases = (
+            ("qsiprep", "--skip-qsirecon", "qsiprep"),
+            ("qsiprep", "--skip-qsiprep", "qsirecon"),
+            ("fmriprep", "--skip-xcpd", "fmriprep"),
+            ("fmriprep", "--skip-fmriprep", "xcpd"),
+            ("freesurfer", f"--config={config}", "freesurfer"),
+        )
+        for pipeline, option, stage in cases:
+            with self.subTest(stage=stage):
+                result = self.submit(pipeline, option, expected=1)
+                self.assertIn(f"{stage}.sif is required", result.stderr)
+                self.assertIn(f"--{stage}-sif", result.stderr)
+        self.assertFalse(self.events.exists())
+
+    def test_cli_paths_override_recipe_paths(self):
+        (self.base / "qsiprep/sub-001").mkdir(parents=True)
+        config = self.root / "recon.yaml"
+        config.write_text(f"""
+defaults:
+  freesurfer:
+    license: {self.root / 'missing-license.txt'}
+  qsirecon:
+    sif: {self.root / 'missing-qsirecon.sif'}
+groups:
+  default: {{}}
+""")
+        image = self.root / "qsirecon.sif"
+        self.submit(
+            "qsiprep", "--skip-qsiprep", "--config", str(config), "--qsirecon-sif", str(image),
+        )
+        self.worker(0)
+        [command] = self.calls("apptainer")
+        self.assertIn(str(image), command)
+        self.assertEqual(command[command.index("--fs-license-file") + 1], str(self.license))
+        self.assertIn(f"{self.license}:{self.license}:ro", command[command.index("--bind") + 1])

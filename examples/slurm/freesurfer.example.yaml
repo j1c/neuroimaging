@@ -22,12 +22,14 @@ defaults:
     # Default concurrency comes from the pipeline settings.
     max_concurrent: 96
   freesurfer:
-    # module | apptainer
+    # Required. Set this path or pass --fs-license.
+    license: null
+    # module | apptainer. Only used for recon-all.
     mode: module
     # Module name when mode is module
     module: FreeSurfer/8.0.0-centos8_x86_64
-    # Image path when mode is apptainer
-    sif: /home/jc4557/apptainer/freesurfer-8.1.0.sif
+    # Required for recon-all in Apptainer mode. Set this path or pass --freesurfer-sif.
+    sif: null
 
 groups:
   # BIDS discovery, a flat JSON list, or positional IDs use this key

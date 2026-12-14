@@ -8,13 +8,26 @@ Run from an installed Python 3.12+ environment on the cluster. With `uv`, run
 need Apptainer for container mode. For FreeSurfer module mode, submit from a login
 environment with Lmod or Environment Modules initialized.
 
+Every submission requires a FreeSurfer license file. Set
+`defaults.freesurfer.license` in the recipe or pass `--fs-license`. Each
+enabled container stage also requires a SIF file. Set `sif` in the stage's
+recipe section or pass `--qsiprep-sif`, `--qsirecon-sif`, `--fmriprep-sif`,
+`--xcpd-sif`, or `--freesurfer-sif`. FreeSurfer module mode needs the license
+file. FreeSurfer Apptainer mode also needs a SIF.
+
+Use `defaults` for paths shared across groups and `groups.<name>` to
+override them. CLI paths override recipe paths for all selected groups. Fill in
+the required paths before running the examples that use a recipe.
+
 ```bash
 uv run neuroimaging-slurm qsiprep /scratch/dataset \
   --config examples/slurm/qsiprep.example.yaml \
   --subjects groups.json --groups two_unique_bvals
 
-uv run neuroimaging-slurm qsiprep /scratch/dataset --skip-qsiprep
-uv run neuroimaging-slurm fmriprep /scratch/dataset --skip-xcpd sub-001
+uv run neuroimaging-slurm qsiprep /scratch/dataset --skip-qsiprep \
+  --qsirecon-sif /path/to/qsirecon.sif --fs-license /path/to/license.txt
+uv run neuroimaging-slurm fmriprep /scratch/dataset --skip-xcpd sub-001 \
+  --fmriprep-sif /path/to/fmriprep.sif --fs-license /path/to/license.txt
 uv run neuroimaging-slurm freesurfer /scratch/dataset \
   --config examples/slurm/freesurfer.example.yaml
 ```
@@ -34,8 +47,7 @@ nested settings from `defaults`. Discovery, positional labels and flat JSON
 lists use `groups.default` when a recipe is supplied.
 
 For a different cluster layout, see `neuroimaging-slurm --help` for work,
-license, atlas, TemplateFlow and email overrides. Set container paths in each
-recipe. The defaults point to the original cluster paths.
+TemplateFlow and email overrides.
 
 Arrays read a separate JSON plan in `BASE_DIR/logs/` for each submission,
 including the subject order. Keep the plan, checkout and Python environment

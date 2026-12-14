@@ -16,7 +16,7 @@ PIPELINE_DEFAULTS: dict[str, dict[str, Any]] = {
     "qsiprep": {
         "PARTITION": "scavenge",
         "CPUS": 8,
-        "MEM": "32G",
+        "MEM": "16G",
         "TIME": "8:00:00",
         "MAX_CONCURRENT": 96,
         "QSIPREP_OUTPUT_SPACES": "acpc:res-nativemin",
@@ -25,12 +25,7 @@ PIPELINE_DEFAULTS: dict[str, dict[str, Any]] = {
         "QSIPREP_UNRING": "mrdegibbs",
         "QSIRECON_SPEC": "mrtrix_singleshell_ss3t_ACT-hsvs",
         "QSIRECON_INPUT_TYPE": "qsiprep",
-        "QSIRECON_ATLAS": (
-            "4S156Parcels 4S256Parcels 4S456Parcels Gordon333Ext "
-            "AA424Parcels AA50Parcels AA24Parcels AA7Parcels"
-        ),
-        "QSIPREP_SIF": "/home/jc4557/project/apptainer/qsiprep-1.1.1.sif",
-        "QSIRECON_SIF": "/home/jc4557/project/apptainer/qsirecon-dev.sif",
+        "QSIRECON_ATLAS": "4S156Parcels 4S256Parcels 4S456Parcels 4S556Parcels 4S656Parcels Gordon333Ext",
         "RUN_QSIPREP": "yes",
         "RUN_QSIRECON": "yes",
         "CLEAN_WORKDIR": "yes",
@@ -38,16 +33,11 @@ PIPELINE_DEFAULTS: dict[str, dict[str, Any]] = {
     "fmriprep": {
         "PARTITION": "scavenge",
         "CPUS": 8,
-        "MEM": "96G",
+        "MEM": "16G",
         "TIME": "3:00:00",
-        "FMRIPREP_SIF": "/home/jc4557/project/apptainer/fmriprep-25.2.5.sif",
-        "XCPD_SIF": "/home/jc4557/project/apptainer/xcpd-0.14.1.sif",
         "FMRIPREP_SPACES": "MNI152NLin2009cAsym:res-2",
         "XCPD_INPUT_TYPE": "fmriprep",
-        "XCPD_ATLAS": (
-            "4S156Parcels 4S256Parcels 4S456Parcels Gordon "
-            "AA424Parcels AA50Parcels AA24Parcels AA7Parcels"
-        ),
+        "XCPD_ATLAS": "4S156Parcels 4S256Parcels 4S456Parcels 4S556Parcels 4S656Parcels Gordon",
         "XCPD_SKIP": "alff reho",
         "RUN_FMRIPREP": "yes",
         "RUN_XCPD": "yes",
@@ -57,7 +47,6 @@ PIPELINE_DEFAULTS: dict[str, dict[str, Any]] = {
         "DELETE_XCPD_FUNC_NIFTI": "no",
         "FS_MODE": "module",
         "FS_MODULE": "FreeSurfer/8.0.0-centos8_x86_64",
-        "FS_SIF": "/home/jc4557/apptainer/freesurfer-8.1.0.sif",
     },
     "freesurfer": {
         "PARTITION": "day",
@@ -67,7 +56,6 @@ PIPELINE_DEFAULTS: dict[str, dict[str, Any]] = {
         "MAX_CONCURRENT": 96,
         "FS_MODE": "module",
         "FS_MODULE": "FreeSurfer/8.0.0-centos8_x86_64",
-        "FS_SIF": "/home/jc4557/apptainer/freesurfer-8.1.0.sif",
     },
 }
 
@@ -150,6 +138,7 @@ SECTION_KEYS = {
         "mode": "FS_MODE",
         "module": "FS_MODULE",
         "sif": "FS_SIF",
+        "license": "FS_LICENSE",
     },
     "work": {
         "clean": "CLEAN_WORKDIR",
@@ -303,14 +292,19 @@ def normalize_choices(value: Any, key: str, allowed: tuple[str, ...]) -> str:
         value = [value]
     if not isinstance(value, (list, tuple)):
         fail(f"{key} must be a list or a space-delimited string (got {value!r}).")
-    choices = list(dict.fromkeys(
-        token.lower()
-        for item in value if item is not None
-        for token in str(item).replace(",", " ").split()
-    ))
+    choices = list(
+        dict.fromkeys(
+            token.lower()
+            for item in value
+            if item is not None
+            for token in str(item).replace(",", " ").split()
+        )
+    )
     unknown = [choice for choice in choices if choice not in allowed]
     if unknown:
-        fail(f"{key} has unknown choice(s): {', '.join(unknown)}. Allowed: {', '.join(allowed)}.")
+        fail(
+            f"{key} has unknown choice(s): {', '.join(unknown)}. Allowed: {', '.join(allowed)}."
+        )
     return " ".join(choices)
 
 
@@ -348,18 +342,25 @@ def recipe_settings(recipe: Mapping[str, Any]) -> dict[str, Any]:
     if isinstance(qsiprep, dict):
         if qsiprep.get("output_res") is not None:
             if qsiprep.get("output_spaces") is not None:
-                fail("Set qsiprep.output_spaces or deprecated qsiprep.output_res, not both.")
+                fail(
+                    "Set qsiprep.output_spaces or deprecated qsiprep.output_res, not both."
+                )
             value = qsiprep["output_res"]
             try:
                 resolution = float(value)
                 if not 0 < resolution < float("inf"):
                     raise ValueError
             except (TypeError, ValueError):
-                fail(f"qsiprep.output_res must be a positive resolution in mm (got {value!r}).")
+                fail(
+                    f"qsiprep.output_res must be a positive resolution in mm (got {value!r})."
+                )
             token = format(resolution, ".15g").replace(".", "p")
             env["QSIPREP_OUTPUT_SPACES"] = f"acpc:res-{token}mm"
-            print("WARNING: qsiprep.output_res is deprecated; use "
-                  f"qsiprep.output_spaces: acpc:res-{token}mm instead.", file=sys.stderr)
+            print(
+                "WARNING: qsiprep.output_res is deprecated; use "
+                f"qsiprep.output_spaces: acpc:res-{token}mm instead.",
+                file=sys.stderr,
+            )
         leftover = [
             key
             for key in MOVED_QSIPREP_KEYS
@@ -369,9 +370,7 @@ def recipe_settings(recipe: Mapping[str, Any]) -> dict[str, Any]:
             hints = ", ".join(
                 f"qsiprep.{key} -> {MOVED_QSIPREP_KEYS[key]}" for key in leftover
             )
-            fail(
-                "QSIRecon keys must live under 'qsirecon', not 'qsiprep': " + hints
-            )
+            fail("QSIRecon keys must live under 'qsirecon', not 'qsiprep': " + hints)
         if "cuda" in qsiprep and qsiprep["cuda"] is not None:
             fail(
                 "qsiprep.cuda has been replaced by qsiprep.gpu "
@@ -388,7 +387,12 @@ def recipe_settings(recipe: Mapping[str, Any]) -> dict[str, Any]:
             if src not in block or block[src] is None:
                 continue
             value = block[src]
-            if dest == "BIDS_FILTER_FILE" and str(value).strip() in {"", "none", "None", "null"}:
+            if dest == "BIDS_FILTER_FILE" and str(value).strip() in {
+                "",
+                "none",
+                "None",
+                "null",
+            }:
                 continue
             if dest == "XCPD_DESPIKE":
                 env[dest] = normalize_despike(value)
@@ -396,16 +400,22 @@ def recipe_settings(recipe: Mapping[str, Any]) -> dict[str, Any]:
             if dest == "QSIPREP_OUTPUT_SPACES":
                 if isinstance(value, str):
                     spaces = value.split()
-                elif isinstance(value, (list, tuple)) and all(isinstance(item, str) for item in value):
+                elif isinstance(value, (list, tuple)) and all(
+                    isinstance(item, str) for item in value
+                ):
                     spaces = [token for item in value for token in item.split()]
                 else:
-                    fail("qsiprep.output_spaces must be a list of strings or a space-delimited string.")
+                    fail(
+                        "qsiprep.output_spaces must be a list of strings or a space-delimited string."
+                    )
                 if not spaces:
                     fail("qsiprep.output_spaces must contain at least one space.")
                 env[dest] = " ".join(spaces)
                 continue
             if dest == "QSIPREP_IGNORE":
-                env[dest] = normalize_choices(value, "qsiprep.ignore", QSIPREP_IGNORE_CHOICES)
+                env[dest] = normalize_choices(
+                    value, "qsiprep.ignore", QSIPREP_IGNORE_CHOICES
+                )
                 continue
             if dest == "QSIPREP_GPU":
                 gpu = normalize_choices(value, "qsiprep.gpu", QSIPREP_GPU_CHOICES)
@@ -421,14 +431,18 @@ def recipe_settings(recipe: Mapping[str, Any]) -> dict[str, Any]:
     return env
 
 
-def merge_group_settings(pipeline: str, defaults: Mapping[str, Any], group_body: Mapping[str, Any]) -> dict[str, Any]:
+def merge_group_settings(
+    pipeline: str, defaults: Mapping[str, Any], group_body: Mapping[str, Any]
+) -> dict[str, Any]:
     recipe = deep_merge(defaults, group_body)
     # A group can migrate either key independently of the inherited defaults.
     group_qsi = group_body.get("qsiprep")
     if isinstance(group_qsi, dict):
         if group_qsi.get("output_spaces") is not None and "output_res" not in group_qsi:
             recipe["qsiprep"].pop("output_res", None)
-        elif group_qsi.get("output_res") is not None and "output_spaces" not in group_qsi:
+        elif (
+            group_qsi.get("output_res") is not None and "output_spaces" not in group_qsi
+        ):
             recipe["qsiprep"].pop("output_spaces", None)
     env = dict(PIPELINE_DEFAULTS[pipeline])
     env.update(recipe_settings(recipe))
@@ -464,15 +478,19 @@ def resolve_groups(
     if discover:
         groups[IMPLICIT_GROUP] = []
 
-    requested = list(dict.fromkeys(
-        name.strip() for name in (group_filter or "").split(",") if name.strip()
-    ))
+    requested = list(
+        dict.fromkeys(
+            name.strip() for name in (group_filter or "").split(",") if name.strip()
+        )
+    )
     if requested:
         if not grouped:
             fail("--groups requires a grouped subject JSON (object of lists).")
         missing = [name for name in requested if name not in groups]
         if missing:
-            fail("Requested --groups not present in subject JSON: " + ", ".join(missing))
+            fail(
+                "Requested --groups not present in subject JSON: " + ", ".join(missing)
+            )
         groups = {name: groups[name] for name in requested}
 
     defaults = {}
@@ -517,5 +535,9 @@ def resolve_groups(
             fail(f"{label} directory not found for group {name!r}: {input_dir}")
         if discover:
             subjects = discover_subjects(input_dir)
-        recipes.append(GroupRecipe(name, name if grouped else "", list(dict.fromkeys(subjects)), settings))
+        recipes.append(
+            GroupRecipe(
+                name, name if grouped else "", list(dict.fromkeys(subjects)), settings
+            )
+        )
     return recipes
