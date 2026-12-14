@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1
+# Build from the neuroimaging repository root:
+# docker build --platform=linux/amd64 -f docker/Dockerfile.qsirecon-no-exemplars -t jaewonc78/qsirecon:no-exemplars .
+
+FROM --platform=linux/amd64 ghcr.io/astral-sh/uv:0.13.10@sha256:e6f7bcfb74272969c1540d61db9dca207e65d348554ffd7bf4398495d88f8c9f AS uv
+
+# pennlinc/qsirecon:unstable, resolved 2026-12-04 (upstream commit bf937ab).
+FROM --platform=linux/amd64 pennlinc/qsirecon:unstable@sha256:ce9e5d91bdb2a33921098c66e1219d5197404f25e950664a528a7c823eff940e
+
+# Published disable-mrtrix-exemplars branch; pin its commit for reproducibility.
+ARG QSIRECON_COMMIT=e775c4db7e238bb6088420ba19bf5585ea5d9be9
+
+LABEL org.opencontainers.image.source="https://github.com/j1c/qsirecon" \
+      org.opencontainers.image.revision="${QSIRECON_COMMIT}" \
+      org.label-schema.vcs-url="https://github.com/j1c/qsirecon" \
+      org.label-schema.vcs-ref="${QSIRECON_COMMIT}"
+
+# Fetch source from GitHub and replace only QSIRecon in the existing environment.
+# The uv binary is mounted for this step and is not added to the runtime image.
+RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+    uv pip install \
+        --python /app/.pixi/envs/qsirecon/bin/python \
+        --no-cache --no-deps --force-reinstall \
+        "qsirecon @ git+https://github.com/j1c/qsirecon.git@${QSIRECON_COMMIT}"
+
+RUN /app/.pixi/envs/qsirecon/bin/python -c \
+    "from qsirecon.interfaces.mrtrix import MRTrixAtlasGraph; assert 'exemplar_files' not in MRTrixAtlasGraph()._outputs().trait_names()" \
+    && /app/.pixi/envs/qsirecon/bin/qsirecon --version
+
+# Inherit the upstream entrypoint, environment, templates, and tool installations.
