@@ -9,10 +9,12 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "boto3>=1.44.18",
+    "PyYAML>=6.0.2",
 ]
 
 [project.scripts]
 neuroimaging = "neuroimaging:main"
+neuroimaging-slurm = "neuroimaging.slurm.submit:main"
 
 [build-system]
 requires = ["uv_build>=0.12.15,<0.13.0"]

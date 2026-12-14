@@ -1,0 +1,34 @@
+# Complete FreeSurfer recon-all recipe reference.
+# Every key the submit script reads is listed under `defaults`.
+#
+# Merge order (later wins):
+#   1. hardcoded script defaults
+#   2. this file's `defaults`
+#   3. the matching `groups.<name>` entry  ← group-specific overwrites defaults
+#
+# Nested keys merge independently. An empty group body (`{}`) uses `defaults`
+# unchanged. Extra config groups that are not in the subject JSON are ignored.
+#
+#   uv run neuroimaging-slurm freesurfer /path/to/dataset \
+#     --config examples/slurm/freesurfer.example.yaml
+
+defaults:
+  slurm:
+    # Queue name, e.g. day, scavenge, day_amd
+    partition: day
+    cpus: 8
+    mem: 32G
+    time: "2:30:00"
+    # Default concurrency comes from the pipeline settings.
+    max_concurrent: 96
+  freesurfer:
+    # module | apptainer
+    mode: module
+    # Module name when mode is module
+    module: FreeSurfer/8.0.0-centos8_x86_64
+    # Image path when mode is apptainer
+    sif: /home/jc4557/apptainer/freesurfer-8.1.0.sif
+
+groups:
+  # BIDS discovery, a flat JSON list, or positional IDs use this key
+  default: {}

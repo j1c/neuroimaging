@@ -1,0 +1,69 @@
+# Complete fMRIPrep + xcp_d recipe reference.
+# Every key the submit script reads is listed under `defaults`.
+#
+# Merge order (later wins):
+#   1. hardcoded script defaults
+#   2. this file's `defaults`
+#   3. the matching `groups.<name>` entry  ← group-specific overwrites defaults
+#
+# Nested keys merge independently. An empty group body (`{}`) uses `defaults`
+# unchanged. Extra config groups that are not in the subject JSON are ignored.
+#
+#   uv run neuroimaging-slurm fmriprep /path/to/dataset \
+#     --config examples/slurm/fmriprep.example.yaml
+
+defaults:
+  slurm:
+    # Queue name, e.g. day, scavenge, day_amd
+    partition: scavenge
+    cpus: 8
+    mem: 96G
+    time: "3:00:00"
+    # Default concurrency comes from the pipeline settings.
+    max_concurrent: 128
+  fmriprep:
+    # yes | no  — skip fMRIPrep and run xcp_d on existing fmriprep/ derivatives
+    run: "yes"
+    # Passed to --output-spaces
+    spaces: MNI152NLin2009cAsym:res-2
+    # yes | no  — run recon-all before fMRIPrep
+    run_freesurfer: "no"
+    # yes | no  — if fMRIPrep or xcp_d fails, delete this subject's fmriprep/
+    # output (sub-<id>/ and sub-<id>.html). Only applies when fmriprep.run is
+    # "yes"; derivatives from a skipped fMRIPrep are never deleted.
+    delete_on_failure: "no"
+    # Absolute path to a fMRIPrep BIDS filter JSON. Omit or set null to skip
+    # --bids-filter-file. Example:
+    # bids_filter_file: /home/jc4557/project/emergeprep/scripts/hbn/bids_filter.json
+    bids_filter_file: null
+    sif: /home/jc4557/project/apptainer/fmriprep-25.2.5.sif
+  xcpd:
+    # yes | no  — skip xcp_d and keep fmriprep/ derivatives
+    run: "yes"
+    sif: /home/jc4557/project/apptainer/xcpd-26.2.0.sif
+    # Usually fmriprep when chaining from fMRIPrep output
+    input_type: fmriprep
+    # Space-separated xcp_d --skip flags
+    skip: "alff reho"
+    # y | n — pass --despike to xcp_d. Omit (or null) to leave despiking at
+    # xcp_d's mode default. Quote the value; unquoted y/n are also accepted.
+    # despike: "n"
+    # yes | no  — if xcp_d fails, delete this subject's xcpd/ output
+    # (sub-<id>/ and sub-<id>.html). Only applies when xcpd.run is "yes".
+    delete_on_failure: "no"
+    # yes | no  — after xcp_d succeeds, delete *.nii.gz files in the func/
+    # subdirectory of xcpd/sub-<id>/ to save disk space. Other files are kept.
+    delete_func_niftis: "no"
+    atlas: "4S156Parcels 4S256Parcels 4S456Parcels Gordon AA424Parcels AA50Parcels AA24Parcels AA7Parcels"
+  # Used only when fmriprep.run_freesurfer is "yes"
+  freesurfer:
+    # module | apptainer
+    mode: module
+    # Module name when mode is module
+    module: FreeSurfer/8.0.0-centos8_x86_64
+    # Image path when mode is apptainer
+    sif: /home/jc4557/apptainer/freesurfer-8.1.0.sif
+
+groups:
+  # BIDS discovery, a flat JSON list, or positional IDs use this key
+  default: {}

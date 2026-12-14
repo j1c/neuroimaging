@@ -1,0 +1,47 @@
+# Neuroimaging
+
+## Slurm preprocessing and reconstruction
+
+Run from an installed Python 3.12+ environment on the cluster. With `uv`, run
+`uv sync` from this checkout on a shared filesystem. The login node needs
+`sbatch`. Compute nodes use the same Python interpreter and installation, and
+need Apptainer for container mode. For FreeSurfer module mode, submit from a login
+environment with Lmod or Environment Modules initialized.
+
+```bash
+uv run neuroimaging-slurm qsiprep /scratch/dataset \
+  --config examples/slurm/qsiprep.example.yaml \
+  --subjects groups.json --groups two_unique_bvals
+
+uv run neuroimaging-slurm qsiprep /scratch/dataset --skip-qsiprep
+uv run neuroimaging-slurm fmriprep /scratch/dataset --skip-xcpd sub-001
+uv run neuroimaging-slurm freesurfer /scratch/dataset \
+  --config examples/slurm/freesurfer.example.yaml
+```
+
+Use the same YAML or TOML recipes and JSON subject files as the original
+`emergeprep/scripts/refactored` launchers. For ADNI and PPMI, pass the existing
+cohort's recipe and subject paths to the appropriate command above. The
+[fMRIPrep recipe](examples/slurm/fmriprep.example.yaml) includes the xcp_d and
+optional FreeSurfer settings. Use `--skip-fmriprep` for xcp_d only or
+`--skip-qsirecon` for QSIPrep only. Stage-specific skips can also be set in a recipe.
+
+With no subject list or positional labels, the CLI discovers `sub-*` folders in
+`BASE_DIR/bids/`. QSIRecon-only runs discover subjects in `BASE_DIR/qsiprep/`
+and require only those derivatives as pipeline input. Grouped JSON selects one
+Slurm array per group and requires a matching recipe key. Recipe groups inherit
+nested settings from `defaults`. Discovery, positional labels and flat JSON
+lists use `groups.default` when a recipe is supplied.
+
+For a different cluster layout, see `neuroimaging-slurm --help` for work,
+license, atlas, TemplateFlow and email overrides. Set container paths in each
+recipe. The defaults point to the original cluster paths.
+
+Arrays read a separate JSON plan in `BASE_DIR/logs/` for each submission,
+including the subject order. Keep the plan, checkout and Python environment
+accessible until the array and any requeues finish. Existing stage-specific
+`completed_*.txt` logs are reused when submitting to the same dataset. The
+submit command prints the Slurm job ID and log pattern. Use `squeue -j JOB_ID`
+to monitor the array.
+
+Run the local tests with `uv run python -m unittest discover -s tests`.
