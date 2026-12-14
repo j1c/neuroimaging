@@ -71,8 +71,7 @@ class SlurmTest(unittest.TestCase):
         self.base.mkdir()
         self.license = self.root / "license.txt"
         self.license.touch()
-        self.templateflow = self.root / "templateflow"
-        self.templateflow.mkdir()
+        self.templateflow = self.root / ".cache" / "templateflow"
         self.work = self.root / "work"
         self.launches = self.root / "launches"
         self.launches.mkdir()
@@ -85,7 +84,7 @@ class SlurmTest(unittest.TestCase):
             path.chmod(0o755)
         self.env = dict(
             os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", LMOD_CMD=str(bin_dir / "modulecmd"),
-            CALLS=str(self.events), LAUNCHES=str(self.launches),
+            HOME=str(self.root), CALLS=str(self.events), LAUNCHES=str(self.launches),
         )
         for image in ("qsiprep", "qsirecon", "fmriprep", "xcpd", "freesurfer"):
             (self.root / f"{image}.sif").touch()
@@ -95,8 +94,7 @@ class SlurmTest(unittest.TestCase):
         result = subprocess.run(
             [
                 sys.executable, "-m", "neuroimaging.slurm.submit", pipeline, str(self.base),
-                *license_args, "--templateflow-home", str(self.templateflow),
-                "--work-dir", str(self.work), "--mail-user=", *args,
+                *license_args, "--work-dir", str(self.work), "--mail-user=", *args,
             ],
             env=self.env, capture_output=True, text=True,
         )
@@ -119,6 +117,12 @@ class SlurmTest(unittest.TestCase):
             args for record in self.events.read_text().splitlines()
             for name, *args in [json.loads(record)] if name == tool
         ]
+
+    def assert_templateflow_bind(self, command, cache, target):
+        binds = command[command.index("--bind") + 1].split(",")
+        self.assertIn(f"{cache}:{target}", binds)
+        env_index = command.index(f"TEMPLATEFLOW_HOME={target}")
+        self.assertEqual(command[env_index - 1], "--env")
 
     def test_qsirecon_only_uses_derivatives_and_keeps_queued_subject_indices(self):
         prep = self.base / "qsiprep"
@@ -176,6 +180,7 @@ run = false
 run = false
 """)
         self.submit("qsiprep", "--subjects", str(subjects), "--config", str(config), "--constraint=")
+        self.assertTrue(self.templateflow.is_dir())
         prep_args, recon_args = self.calls("sbatch")
         self.assertIn("--gpus=1", prep_args)
         self.assertNotIn("--gpus=1", recon_args)
@@ -183,6 +188,8 @@ run = false
         self.worker(0)
         self.worker(1)
         prep, recon = self.calls("apptainer")
+        for command in (prep, recon):
+            self.assert_templateflow_bind(command, self.templateflow, self.templateflow)
         self.assertIn("--nv", prep)
         self.assertIn(str(self.base / "bids"), prep)
         self.assertNotIn("--nv", recon)
@@ -205,11 +212,14 @@ groups:
   default: {{}}
 """)
         self.submit("fmriprep", "--config", str(config), "sub-001", "--skip-xcpd")
+        self.assertTrue(self.templateflow.is_dir())
         self.worker(0)
         self.assertTrue((self.base / "fmriprep/sub-001").exists())
         self.assertEqual((self.base / "logs/fmri/completed_fmriprep.txt").read_text(), "001\n")
         self.submit("fmriprep", "--config", str(config), "--skip-fmriprep")
         self.worker(1, expected=1, fail_image="xcpd")
+        for command in self.calls("apptainer"):
+            self.assert_templateflow_bind(command, self.templateflow, "/opt/templateflow")
         self.assertTrue((self.base / "fmriprep/sub-001").exists())
         self.assertFalse((self.base / "xcpd/sub-001").exists())
         self.assertEqual((self.base / "logs/fmri/completed_subjects.txt").read_text(), "")
@@ -227,6 +237,7 @@ groups:
         anat.mkdir(parents=True)
         (anat / "sub-002_T1w.nii.gz").touch()
         self.submit("freesurfer", "sub-001")
+        self.assertFalse(self.templateflow.exists())
         self.worker(0)
         alias = self.base / "freesurfer/sub-001_ses-01"
         self.assertEqual(alias.readlink(), Path("sub-001"))
@@ -289,11 +300,16 @@ groups:
   default: {{}}
 """)
         image = self.root / "qsirecon.sif"
+        cache = self.root / "custom cache"
         self.submit(
             "qsiprep", "--skip-qsiprep", "--config", str(config), "--qsirecon-sif", str(image),
+            "--templateflow-home", str(cache),
         )
+        self.assertTrue(cache.is_dir())
+        self.assertFalse(self.templateflow.exists())
         self.worker(0)
         [command] = self.calls("apptainer")
+        self.assert_templateflow_bind(command, cache, cache)
         self.assertIn(str(image), command)
         self.assertEqual(command[command.index("--fs-license-file") + 1], str(self.license))
         self.assertIn(f"{self.license}:{self.license}:ro", command[command.index("--bind") + 1])

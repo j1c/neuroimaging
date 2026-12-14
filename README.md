@@ -46,8 +46,28 @@ Slurm array per group and requires a matching recipe key. Recipe groups inherit
 nested settings from `defaults`. Discovery, positional labels and flat JSON
 lists use `groups.default` when a recipe is supplied.
 
-For a different cluster layout, see `neuroimaging-slurm --help` for work,
-TemplateFlow and email overrides.
+QSIPrep, QSIRecon, fMRIPrep and XCP-D share the submitting user's
+`~/.cache/templateflow` directory. The launcher creates it before submitting
+jobs. Use `--templateflow-home PATH` to select another cache visible to the
+compute nodes. Before a parallel array or an offline run, download the required
+templates into that cache once on a node with internet access. This avoids
+multiple tasks downloading the same file at the same time.
+
+Run the prefetch script on a login or transfer node with the `templateflow`
+CLI or `uvx` available.
+
+```bash
+scripts/prefetch_templateflow.sh
+```
+
+By default it fetches all indexed files for five common adult templates,
+`MNI152NLin2009cAsym`, `MNI152NLin6Asym`, `OASIS30ANTs`, `fsaverage` and
+`fsLR`. Whole-template downloads can be large. To fetch only specific
+templates, pass their IDs, for example `scripts/prefetch_templateflow.sh MNIInfant`.
+The script honors `TEMPLATEFLOW_HOME`. To use a custom cache for both prefetch
+and Slurm, pass the same `--templateflow-home PATH` to both commands.
+
+See `neuroimaging-slurm --help` for work directory and email overrides.
 
 Arrays read a separate JSON plan in `BASE_DIR/logs/` for each submission,
 including the subject order. Keep the plan, checkout and Python environment

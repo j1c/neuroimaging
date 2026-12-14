@@ -262,7 +262,7 @@ def run_freesurfer(task: Task, *, standalone: bool) -> int:
 def run_fmriprep(task: Task, work: Path) -> int:
     cfg = task.cfg
     command = [
-        *task.container("FMRIPREP_SIF"),
+        *task.container("FMRIPREP_SIF", "--env", "TEMPLATEFLOW_HOME=/opt/templateflow"),
         *task.participant("BIDS_DIR", "FMRIPREP_OUT"),
         "--fs-license-file", LICENSE_IN_CONTAINER,
         "--fs-subjects-dir", cfg["FREESURFER_DIR"], "--fs-no-resume",

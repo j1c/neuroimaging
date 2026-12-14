@@ -17,10 +17,7 @@ from .state import ArrayPlan, completed_subjects
 
 
 DEFAULT_WORK = Path("~/scratch/work")
-DEFAULT_TEMPLATEFLOW = {
-    "qsiprep": Path("~/.cache/templateflow"),
-    "fmriprep": Path("~/templateflow"),
-}
+DEFAULT_TEMPLATEFLOW = Path("~/.cache/templateflow")
 LOG_NAMES = {
     "qsiprep": ("qsi", "qsiprep_qsirecon"),
     "fmriprep": ("fmri", "fmriprep_xcpd"),
@@ -56,7 +53,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Required FreeSurfer license file. Overrides freesurfer.license in the recipe.",
     )
     parser.add_argument("--work-dir", type=Path, default=DEFAULT_WORK)
-    parser.add_argument("--templateflow-home", type=Path)
+    parser.add_argument(
+        "--templateflow-home", type=Path, default=DEFAULT_TEMPLATEFLOW,
+        help="Shared TemplateFlow cache directory (default: %(default)s).",
+    )
     parser.add_argument("--mail-user", default="jaewon.chung@yale.edu", help="Slurm email recipient. Pass an empty value to disable mail.")
     return parser
 
@@ -113,9 +113,7 @@ def prepare_plan(args: argparse.Namespace, base: Path, recipe: GroupRecipe) -> A
     completion_name = "completed_subjects.txt"
     if pipeline != "freesurfer":
         work = absolute(args.work_dir)
-        templateflow = absolute(args.templateflow_home or DEFAULT_TEMPLATEFLOW[pipeline])
-        if not templateflow.is_dir():
-            fail(f"TemplateFlow directory not found: {templateflow}")
+        templateflow = absolute(args.templateflow_home)
         settings.update(WORK_DIR=str(work), TEMPLATEFLOW_HOME=str(templateflow))
         binds.append(directory_bind(work))
     if pipeline == "qsiprep":
@@ -194,7 +192,10 @@ def submit_plan(plan: ArrayPlan, mail_user: str) -> bool:
     if not pending:
         return False
 
-    for key in ("FREESURFER_DIR", "WORK_DIR", "QSIPREP_OUT", "QSIRECON_OUT", "FMRIPREP_OUT", "XCPD_OUT"):
+    for key in (
+        "TEMPLATEFLOW_HOME", "FREESURFER_DIR", "WORK_DIR",
+        "QSIPREP_OUT", "QSIRECON_OUT", "FMRIPREP_OUT", "XCPD_OUT",
+    ):
         if key in cfg:
             Path(cfg[key]).mkdir(parents=True, exist_ok=True)
 
