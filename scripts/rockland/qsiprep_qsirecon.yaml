@@ -1,0 +1,95 @@
+# Complete QSIPrep + QSIRecon recipe reference.
+# Every key the submit script reads is listed under `defaults`.
+#
+# Merge order (later wins):
+#   1. hardcoded script defaults
+#   2. this file's `defaults`
+#   3. the matching `groups.<name>` entry  ← group-specific overwrites defaults
+#
+# Nested keys merge independently. Setting only `groups.foo.slurm.partition`
+# keeps `defaults.slurm.cpus`, `defaults.qsiprep.*`, etc.
+# An empty group body (`{}`) uses `defaults` unchanged.
+#
+#   uv run neuroimaging-slurm qsiprep /path/to/dataset \
+#     --subjects groups.json \
+#     --config examples/slurm/qsiprep.example.yaml
+
+defaults:
+  slurm:
+    # Queue name, e.g. day, scavenge, day_amd
+    partition: local
+    # Optional sbatch --constraint expression. Omit or null for no constraint.
+    # constraints: "gpu:l40s|gpu:a40|gpu:rtx_5000_ada"
+    constraints: null
+    cpus: 8
+    mem: 16G
+    time: "8:00:00"
+    # Default concurrency comes from the pipeline settings.
+    max_concurrent: 1
+  work:
+    # yes | no — if /work/sub-<id> exists, delete it before the pipeline starts.
+    # Default yes. Set no to keep a prior work directory and resume from it.
+    clean: "yes"
+  freesurfer:
+    # Required. Set this path or pass --fs-license.
+    license: /home/j1c/git/neuroimaging/data/licence.txt
+  qsiprep:
+    # yes | no  — skip QSIPrep and run QSIRecon on existing qsiprep/ derivatives
+    run: "no"
+    # Output spaces (YAML list or space-delimited string); preserve 1.5 mm ACPC output.
+    output_spaces: "acpc:res-1p5mm MNI152NLin2009cAsym:res-2"
+    # Distortion correction hint retained in the recipe for compatibility.
+    # Options: fieldmap-less | eddy | any
+    sdc: eddy
+    # Options: dwidenoise | patch2self | none
+    denoise: dwidenoise
+    # Options: mrdegibbs | none
+    unring: mrdegibbs
+    # Passed to QSIPrep --gpu. Omit or null to leave the flag off.
+    # A YAML list or a space-delimited string. Choices:
+    #   diffprep, drbuddi, eddy, synthseg, synthstrip, all, none
+    # "all" and "none" must be used alone. Any choice other than "none"
+    # passes Apptainer --nv and requests one Slurm GPU. An 8 GB card
+    # typically runs eddy, diffprep, and drbuddi, but not synthstrip
+    # or synthseg. --gpu overrides use_cuda inside QSIPrep.
+    gpu:
+      - eddy
+    #   - diffprep
+    #   - drbuddi
+    # gpu: null
+
+    # Passed to --ignore. Omit or null to pass nothing (QSIPrep default []).
+    # A YAML list or a space-delimited string. Choices:
+    #   fieldmaps, pepolar-dwis, t2w, phase, sdc, shims, fov, gradwarp, jacobian
+    # ignore:
+    #   - fieldmaps
+    #   - pepolar-dwis
+    ignore: null
+    # Required when this stage runs. Set this path or pass --qsiprep-sif.
+    sif: /home/j1c/pool/apptainer/qsiprep-12dcd94.sif
+  qsirecon:
+    # yes | no  — skip QSIRecon; keep qsiprep/ derivatives
+    run: "yes"
+    # Built-in spec name, or an absolute path to a custom JSON/YAML spec.
+    # Built-ins include:
+    #   mrtrix_singleshell_ss3t_ACT-hsvs
+    #   mrtrix_multishell_msmt_ACT-hsvs
+    #   mrtrix_multishell_msmt
+    #   mrtrix_singleshell_ss3t
+    #   dsi_studio_gqi
+    #   amico_noddi
+    #   dipy_mapmri
+    recon_spec: mrtrix_singleshell_ss3t_ACT-hsvs
+    # Input type for QSIRecon; use qsiprep when chaining from QSIPrep output
+    input_type: qsiprep
+    atlas: "4S156Parcels 4S256Parcels 4S456Parcels 4S556Parcels 4S656Parcels Gordon333Ext"
+    # Required when this stage runs. Set this path or pass --qsirecon-sif.
+    sif: /home/j1c/pool/apptainer/qsirecon-no-exemplars.sif
+    # yes | no — delete qsiprep/sub-<id>/ and sub-<id>.html during teardown
+    # after QSIRecon succeeds. Omit or null to follow qsiprep.run: delete when
+    # this job ran QSIPrep, keep derivatives from an earlier QSIPrep run.
+    delete_qsiprep: yes
+
+groups:
+  # BIDS discovery, a flat subject list, or positional IDs use this key
+  default: {}
