@@ -7,7 +7,9 @@ import shlex
 import shutil
 import subprocess
 import sys
-from datetime import datetime
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime, timedelta
 from time import monotonic
 
 from .config import ResolveError, bare_subject
@@ -26,6 +28,7 @@ class Task:
         self.index = index
         self.subject = bare_subject(plan.subjects[index])
         self.label = f"sub-{self.subject}"
+        self.runtimes: dict[str, timedelta | None] = {}
 
     def path(self, key: str) -> Path:
         return Path(self.cfg[key])
@@ -46,9 +49,15 @@ class Task:
     def complete(self) -> None:
         record_completed(Path(self.plan.completed_log), self.subject)
 
-    def banner(self, stage: str) -> None:
+    @contextmanager
+    def stage(self, name: str) -> Iterator[None]:
         job_id = os.environ.get("SLURM_ARRAY_JOB_ID", "unknown")
-        print(f"\n{stage} — {self.label}, array {job_id}[{self.index}] ({datetime.now().astimezone():%F %T %Z})")
+        print(f"\n{name} — {self.label}, array {job_id}[{self.index}] ({datetime.now().astimezone():%F %T %Z})", flush=True)
+        started = monotonic()
+        try:
+            yield
+        finally:
+            self.runtimes[name] = timedelta(seconds=monotonic() - started)
 
 
 def run_command(command: list[str]) -> int:
@@ -87,6 +96,8 @@ def existing_derivatives(task: Task, output: str, pipeline: str) -> None:
 
 def run_qsiprep(task: Task, work: Path) -> int:
     cfg = task.cfg
+    # Jobs queued before this option was configurable used "none".
+    reference = cfg.get("QSIPREP_SDC_ANAT_REFERENCE", "none")
     gpu = cfg.get("QSIPREP_GPU", "")
     container_flags = []
     if gpu and gpu != "none":
@@ -108,8 +119,11 @@ def run_qsiprep(task: Task, work: Path) -> int:
         "--stop-on-first-crash", "--notrack", "--skip-bids-validation", "-v",
         "--work-dir", str(work),
         "--output-spaces", *cfg["QSIPREP_OUTPUT_SPACES"].split(),
-        "--sdc-anat-reference", "none",
+        "--sdc-anat-reference", reference,
     ]
+    fieldmapless_method = {"invt1w": "syn", "t2w": "unpile"}.get(reference)
+    if fieldmapless_method:
+        command.extend(["--sdc-fieldmapless-method", fieldmapless_method])
     for option, key in (("--ignore", "QSIPREP_IGNORE"), ("--gpu", "QSIPREP_GPU")):
         if cfg.get(key):
             command.extend([option, *cfg[key].split()])
@@ -160,28 +174,31 @@ def teardown_qsirecon(task: Task) -> int:
 def run_diffusion(task: Task) -> int:
     work = task.path("WORK_DIR") / task.label
     if not task.enabled("RUN_QSIPREP"):
+        task.runtimes["QSIPrep"] = None
         existing_derivatives(task, "QSIPREP_OUT", "QSIPrep")
     if work.is_dir():
         if task.enabled("CLEAN_WORKDIR"):
-            remove_path(work)
+            with task.stage("Clean work directory"):
+                remove_path(work)
         else:
             print(f"Keeping work directory: {work}")
     if task.enabled("RUN_QSIPREP"):
-        task.banner("QSIPrep")
-        if status := run_qsiprep(task, work):
-            return status
-        remove_path(work)
+        with task.stage("QSIPrep"):
+            if status := run_qsiprep(task, work):
+                return status
+            remove_path(work)
     if not task.enabled("RUN_QSIRECON"):
+        task.runtimes["QSIRecon"] = None
         task.complete()
         return 0
 
-    task.banner("QSIRecon")
-    if status := run_qsirecon(task, work):
-        return status
-    task.complete()
-    remove_path(work)
-    task.banner("Teardown")
-    return teardown_qsirecon(task)
+    with task.stage("QSIRecon"):
+        if status := run_qsirecon(task, work):
+            return status
+    with task.stage("Teardown"):
+        task.complete()
+        remove_path(work)
+        return teardown_qsirecon(task)
 
 
 def t1w_input(subject_dir: Path) -> tuple[Path, str]:
@@ -232,9 +249,8 @@ def link_session_alias(fs_dir: Path, subject: str, session: str) -> None:
 
 def run_freesurfer(task: Task, *, standalone: bool) -> int:
     cfg = task.cfg
-    task.banner(f"FreeSurfer recon-all ({cfg['FS_MODE']})")
     image, session = t1w_input(task.path("BIDS_DIR") / task.label)
-    print(f"T1w file: {image}")
+    print(f"FreeSurfer recon-all ({cfg['FS_MODE']}), T1w file: {image}")
     fs_dir = task.path("FREESURFER_DIR")
     command = [
         "recon-all", "-subject", task.label, "-i", str(image), "-all",
@@ -316,43 +332,52 @@ def run_functional(task: Task) -> int:
     delete_prep_on_failure = prep and task.enabled("DELETE_FMRIPREP_ON_FAILURE")
     work = task.path("WORK_DIR") / task.label
     if task.enabled("RUN_FREESURFER"):
-        if status := run_freesurfer(task, standalone=False):
-            return status
+        with task.stage("FreeSurfer"):
+            if status := run_freesurfer(task, standalone=False):
+                return status
+    else:
+        task.runtimes["FreeSurfer"] = None
 
     if prep:
-        task.banner("fMRIPrep")
-        if status := run_fmriprep(task, work):
+        with task.stage("fMRIPrep"):
+            status = run_fmriprep(task, work)
+        if status:
             if delete_prep_on_failure:
-                remove_report_and_derivatives(task, "FMRIPREP_OUT")
+                with task.stage("Teardown"):
+                    remove_report_and_derivatives(task, "FMRIPREP_OUT")
             return status
     else:
+        task.runtimes["fMRIPrep"] = None
         existing_derivatives(task, "FMRIPREP_OUT", "fMRIPrep")
 
     if not task.enabled("RUN_XCPD"):
+        task.runtimes["xcp_d"] = None
         task.complete()
         return 0
 
-    task.banner("xcp_d")
-    status = run_xcpd(task, work)
-    if status == 0:
-        if task.enabled("DELETE_XCPD_FUNC_NIFTI"):
-            remove_func_niftis(task.path("XCPD_OUT") / task.label)
-        task.complete()
+    with task.stage("xcp_d"):
+        status = run_xcpd(task, work)
+    with task.stage("Teardown"):
+        if status == 0:
+            if task.enabled("DELETE_XCPD_FUNC_NIFTI"):
+                remove_func_niftis(task.path("XCPD_OUT") / task.label)
+            task.complete()
 
-    task.banner("Teardown")
-    remove_path(work)
-    if status:
-        if task.enabled("DELETE_XCPD_ON_FAILURE"):
-            remove_report_and_derivatives(task, "XCPD_OUT")
-        if delete_prep_on_failure:
-            remove_report_and_derivatives(task, "FMRIPREP_OUT")
-        return 1
-    if prep:
-        remove_path(task.path("FMRIPREP_OUT") / task.label)
+        remove_path(work)
+        if status:
+            if task.enabled("DELETE_XCPD_ON_FAILURE"):
+                remove_report_and_derivatives(task, "XCPD_OUT")
+            if delete_prep_on_failure:
+                remove_report_and_derivatives(task, "FMRIPREP_OUT")
+            return 1
+        if prep:
+            remove_path(task.path("FMRIPREP_OUT") / task.label)
     return 0
 
 
 def main(plan_path: str | Path) -> int:
+    started = monotonic()
+    task = None
     try:
         plan = ArrayPlan.read(Path(plan_path))
         index = int(os.environ["SLURM_ARRAY_TASK_ID"])
@@ -367,7 +392,8 @@ def main(plan_path: str | Path) -> int:
         elif plan.pipeline == "fmriprep":
             status = run_functional(task)
         elif plan.pipeline == "freesurfer":
-            status = run_freesurfer(task, standalone=True)
+            with task.stage("FreeSurfer"):
+                status = run_freesurfer(task, standalone=True)
         else:
             raise ResolveError(f"Unknown pipeline: {plan.pipeline!r}")
         print(f"Finished {plan.pipeline} for {task.label} with exit code {status}.", flush=True)
@@ -375,3 +401,10 @@ def main(plan_path: str | Path) -> int:
     except (ResolveError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
+    finally:
+        total = timedelta(seconds=monotonic() - started)
+        if task is not None:
+            print("\nRuntime summary")
+            for name, elapsed in task.runtimes.items():
+                print(f"  {name}: {elapsed if elapsed is not None else 'skipped'}")
+        print(f"Total runtime: {total}", flush=True)

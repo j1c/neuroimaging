@@ -21,6 +21,7 @@ PIPELINE_DEFAULTS: dict[str, dict[str, Any]] = {
         "MAX_CONCURRENT": 96,
         "QSIPREP_OUTPUT_SPACES": "acpc:res-nativemin",
         "QSIPREP_SDC": "eddy",
+        "QSIPREP_SDC_ANAT_REFERENCE": "synb0",
         "QSIPREP_DENOISE": "dwidenoise",
         "QSIPREP_UNRING": "mrdegibbs",
         "QSIRECON_SPEC": "mrtrix_singleshell_ss3t_ACT-hsvs",
@@ -75,6 +76,8 @@ MOVED_QSIPREP_KEYS = {
     "recon_sif": "qsirecon.sif",
 }
 
+QSIPREP_SDC_ANAT_REFERENCE_CHOICES = ("none", "synb0", "invt1w", "t2w")
+
 QSIPREP_IGNORE_CHOICES = (
     "fieldmaps",
     "pepolar-dwis",
@@ -102,6 +105,7 @@ SECTION_KEYS = {
         "run": "RUN_QSIPREP",
         "output_spaces": "QSIPREP_OUTPUT_SPACES",
         "sdc": "QSIPREP_SDC",
+        "sdc_anat_reference": "QSIPREP_SDC_ANAT_REFERENCE",
         "denoise": "QSIPREP_DENOISE",
         "unring": "QSIPREP_UNRING",
         "ignore": "QSIPREP_IGNORE",

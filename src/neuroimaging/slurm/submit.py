@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 from .config import (
+    QSIPREP_SDC_ANAT_REFERENCE_CHOICES,
     GroupRecipe,
     ResolveError,
     fail,
@@ -43,6 +44,10 @@ def build_parser() -> argparse.ArgumentParser:
     for stage in (*SKIP_FLAGS["qsiprep"], *SKIP_FLAGS["fmriprep"]):
         parser.add_argument(f"--skip-{stage}", action="store_true", help=f"Skip the {stage} stage.")
     parser.add_argument("--constraint", "--constraints", help="Override QSIPrep/QSIRecon Slurm constraints.")
+    parser.add_argument(
+        "--sdc-anat-reference", choices=QSIPREP_SDC_ANAT_REFERENCE_CHOICES,
+        help="Override qsiprep.sdc_anat_reference for all selected groups (default: synb0).",
+    )
     for stage in (*SKIP_FLAGS["qsiprep"], *SKIP_FLAGS["fmriprep"], "freesurfer"):
         parser.add_argument(
             f"--{stage}-sif", type=Path,
@@ -117,6 +122,11 @@ def prepare_plan(args: argparse.Namespace, base: Path, recipe: GroupRecipe) -> A
         settings.update(WORK_DIR=str(work), TEMPLATEFLOW_HOME=str(templateflow))
         binds.append(directory_bind(work))
     if pipeline == "qsiprep":
+        reference = args.sdc_anat_reference or settings["QSIPREP_SDC_ANAT_REFERENCE"]
+        if reference not in QSIPREP_SDC_ANAT_REFERENCE_CHOICES:
+            choices = ", ".join(QSIPREP_SDC_ANAT_REFERENCE_CHOICES)
+            fail(f"qsiprep.sdc_anat_reference must be one of {choices} (got {reference!r}).")
+        settings["QSIPREP_SDC_ANAT_REFERENCE"] = reference
         prep, recon = base / "qsiprep", base / "qsirecon"
         settings.update(QSIPREP_OUT=str(prep), QSIRECON_OUT=str(recon))
         binds.extend([
@@ -248,6 +258,8 @@ def main(argv: list[str] | None = None) -> int:
             fail("--groups requires --subjects.")
         if args.constraint is not None and args.pipeline != "qsiprep":
             fail("--constraint applies to the qsiprep pipeline.")
+        if args.sdc_anat_reference is not None and args.pipeline != "qsiprep":
+            fail("--sdc-anat-reference applies to the qsiprep pipeline.")
         selected = {
             stage for stages in SKIP_FLAGS.values() for stage in stages
             if getattr(args, f"skip_{stage}")

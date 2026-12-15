@@ -39,6 +39,14 @@ cohort's recipe and subject paths to the appropriate command above. The
 optional FreeSurfer settings. Use `--skip-fmriprep` for xcp_d only or
 `--skip-qsirecon` for QSIPrep only. Stage-specific skips can also be set in a recipe.
 
+QSIPrep uses `--sdc-anat-reference synb0` by default for diffusion series that
+lack a usable fieldmap or reverse phase-encoded acquisition. SynB0 requires a
+T1w image and the DWI metadata `PhaseEncodingDirection` and `TotalReadoutTime`.
+Set `qsiprep.sdc_anat_reference` under `defaults` or a recipe group, or pass
+`--sdc-anat-reference` on the submission command line to override all selected
+groups. Use `none` to disable the anatomical fallback. The launcher pairs
+`invt1w` with `syn` and `t2w` with `unpile`. [QSIPrep correction options](https://qsiprep.readthedocs.io/en/latest/running.html#susceptibility-distortion-correction)
+
 With no subject list or positional labels, the CLI discovers `sub-*` folders in
 `BASE_DIR/bids/`. QSIRecon-only runs discover subjects in `BASE_DIR/qsiprep/`
 and require only those derivatives as pipeline input. Grouped JSON selects one
@@ -76,6 +84,9 @@ order. Keep the plan, checkout and Python environment
 accessible until the array and any requeues finish. Existing stage-specific
 `completed_*.txt` logs are reused when submitting to the same dataset. The
 submit command prints the Slurm job ID and log pattern. Use `squeue -j JOB_ID`
-to monitor the array.
+to monitor the array. Each subject's Slurm log ends with a runtime summary
+showing elapsed time for each stage that ran and total wall time on the compute
+node. The total includes setup and cleanup. Time spent waiting in the Slurm
+queue is excluded.
 
 Run the local tests with `uv run python -m unittest discover -s tests`.

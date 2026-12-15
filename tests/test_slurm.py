@@ -121,11 +121,55 @@ class SlurmTest(unittest.TestCase):
             for name, *args in [json.loads(record)] if name == tool
         ]
 
+    def assert_runtime_summary(self, result, ran, skipped=()):
+        _, heading, summary = result.stdout.rpartition("Runtime summary\n")
+        self.assertTrue(heading, result.stdout)
+        rows = dict(line.strip().split(": ", 1) for line in summary.strip().splitlines())
+        self.assertEqual(next(reversed(rows)), "Total runtime")
+        duration = r"^(?:\d+ days?, )?\d+:[0-5]\d:[0-5]\d(?:\.\d+)?$"
+        for step in (*ran, "Total runtime"):
+            self.assertRegex(rows[step], duration)
+        for step in skipped:
+            self.assertEqual(rows[step], "skipped")
+
     def assert_templateflow_bind(self, command, cache, target):
         binds = command[command.index("--bind") + 1].split(",")
         self.assertIn(f"{cache}:{target}", binds)
         env_index = command.index(f"TEMPLATEFLOW_HOME={target}")
         self.assertEqual(command[env_index - 1], "--env")
+
+    def test_qsiprep_sdc_reference_default_and_overrides(self):
+        recipe = self.root / "sdc.yaml"
+        recipe.write_text("""
+defaults:
+  qsiprep:
+    sdc_anat_reference: none
+groups:
+  default:
+    qsiprep:
+      sdc_anat_reference: invt1w
+""")
+        cases = (
+            ((), "synb0", None),
+            (("--config", recipe), "invt1w", "syn"),
+            (("--config", recipe, "--sdc-anat-reference", "none"), "none", None),
+            (("--sdc-anat-reference", "t2w"), "t2w", "unpile"),
+        )
+        for batch, (options, reference, method) in enumerate(cases):
+            with self.subTest(reference=reference):
+                subject = f"sub-{batch:03d}"
+                (self.base / "bids" / subject).mkdir(parents=True)
+                self.submit(
+                    "qsiprep", subject, "--skip-qsirecon", "--qsiprep-sif",
+                    self.root / "qsiprep.sif", *options,
+                )
+                self.worker(batch)
+                command = self.calls("apptainer")[-1]
+                self.assertEqual(command.count("--sdc-anat-reference"), 1)
+                self.assertEqual(command[command.index("--sdc-anat-reference") + 1], reference)
+                self.assertNotIn("--force", command)
+                if method:
+                    self.assertEqual(command[command.index("--sdc-fieldmapless-method") + 1], method)
 
     def test_submission_timestamp_for_each_pipeline(self):
         (self.base / "bids/sub-001").mkdir(parents=True)
@@ -223,8 +267,8 @@ run = false
         self.assertIn("--gpus=1", prep_args)
         self.assertNotIn("--gpus=1", recon_args)
         self.assertFalse(any(arg.startswith("--constraint=") for arg in prep_args + recon_args))
-        self.worker(0)
-        self.worker(1)
+        self.assert_runtime_summary(self.worker(0), ("QSIPrep",), skipped=("QSIRecon",))
+        self.assert_runtime_summary(self.worker(1), ("QSIRecon", "Teardown"), skipped=("QSIPrep",))
         prep, recon = self.calls("apptainer")
         for command in (prep, recon):
             self.assert_templateflow_bind(command, self.templateflow, self.templateflow)
@@ -251,11 +295,12 @@ groups:
 """)
         self.submit("fmriprep", "--config", str(config), "sub-001", "--skip-xcpd")
         self.assertTrue(self.templateflow.is_dir())
-        self.worker(0)
+        self.assert_runtime_summary(self.worker(0), ("fMRIPrep",), skipped=("FreeSurfer", "xcp_d"))
         self.assertTrue((self.base / "fmriprep/sub-001").exists())
         self.assertEqual((self.base / "logs/fmri/completed_fmriprep.txt").read_text(), "001\n")
         self.submit("fmriprep", "--config", str(config), "--skip-fmriprep")
-        self.worker(1, expected=1, fail_image="xcpd")
+        failed = self.worker(1, expected=1, fail_image="xcpd")
+        self.assert_runtime_summary(failed, ("xcp_d", "Teardown"), skipped=("fMRIPrep",))
         for command in self.calls("apptainer"):
             self.assert_templateflow_bind(command, self.templateflow, "/opt/templateflow")
         self.assertTrue((self.base / "fmriprep/sub-001").exists())
@@ -276,7 +321,7 @@ groups:
         (anat / "sub-002_T1w.nii.gz").touch()
         self.submit("freesurfer", "sub-001")
         self.assertFalse(self.templateflow.exists())
-        self.worker(0)
+        self.assert_runtime_summary(self.worker(0), ("FreeSurfer",))
         alias = self.base / "freesurfer/sub-001_ses-01"
         self.assertEqual(alias.readlink(), Path("sub-001"))
         [module_cmd] = self.calls("modulecmd")
@@ -284,6 +329,8 @@ groups:
         config = self.root / "fs.yaml"
         config.write_text(f"""
 defaults:
+  fmriprep:
+    run_freesurfer: yes
   freesurfer:
     mode: apptainer
     sif: {self.root / 'freesurfer.sif'}
@@ -291,9 +338,15 @@ groups:
   default: {{}}
 """)
         self.submit("freesurfer", "--config", str(config))
-        self.worker(1)
+        self.assert_runtime_summary(self.worker(1), ("FreeSurfer",))
         self.assertTrue((self.base / "freesurfer/sub-002").is_dir())
         self.assertEqual((self.base / "logs/fs/completed_freesurfer.txt").read_text(), "001\n002\n")
+
+        self.submit(
+            "fmriprep", "002", "--config", config,
+            "--fmriprep-sif", self.root / "fmriprep.sif", "--xcpd-sif", self.root / "xcpd.sif",
+        )
+        self.assert_runtime_summary(self.worker(2), ("FreeSurfer", "fMRIPrep", "xcp_d", "Teardown"))
 
     def test_missing_qsirecon_input_fails_before_submission(self):
         (self.base / "bids/sub-001").mkdir(parents=True)

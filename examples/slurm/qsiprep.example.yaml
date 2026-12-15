@@ -5,6 +5,7 @@
 #   1. hardcoded script defaults
 #   2. this file's `defaults`
 #   3. the matching `groups.<name>` entry  ← group-specific overwrites defaults
+#   4. explicit CLI overrides, such as --sdc-anat-reference
 #
 # Nested keys merge independently. Setting only `groups.foo.slurm.partition`
 # keeps `defaults.slurm.cpus`, `defaults.qsiprep.*`, etc.
@@ -41,6 +42,11 @@ defaults:
     # Distortion correction hint retained in the recipe for compatibility.
     # Options: fieldmap-less | eddy | any
     sdc: eddy
+    # Anatomical fallback when a DWI series has no applicable fieldmap or reverse
+    # phase-encoded acquisition. synb0 uses the T1w image with TOPUP. Set none
+    # to disable the fallback. invt1w selects SyN and t2w selects unpile.
+    # Override for all groups with --sdc-anat-reference.
+    sdc_anat_reference: synb0
     # Options: dwidenoise | patch2self | none
     denoise: dwidenoise
     # Options: mrdegibbs | none
