@@ -94,6 +94,22 @@ def existing_derivatives(task: Task, output: str, pipeline: str) -> None:
     print(f"Skipping {pipeline}. Using existing derivatives at {path}")
 
 
+def prepare_work_directory(task: Task, work: Path) -> None:
+    if work.is_dir():
+        if task.enabled("CLEAN_WORKDIR") and not task.enabled("KEEP_WORKDIR"):
+            with task.stage("Clean work directory"):
+                remove_path(work)
+        else:
+            print(f"Keeping work directory: {work}")
+
+
+def clean_work_after_success(task: Task, work: Path) -> None:
+    if task.enabled("KEEP_WORKDIR"):
+        print(f"Keeping work directory: {work}")
+    else:
+        remove_path(work)
+
+
 def run_qsiprep(task: Task, work: Path) -> int:
     cfg = task.cfg
     # Jobs queued before this option was configurable used "none".
@@ -176,17 +192,12 @@ def run_diffusion(task: Task) -> int:
     if not task.enabled("RUN_QSIPREP"):
         task.runtimes["QSIPrep"] = None
         existing_derivatives(task, "QSIPREP_OUT", "QSIPrep")
-    if work.is_dir():
-        if task.enabled("CLEAN_WORKDIR"):
-            with task.stage("Clean work directory"):
-                remove_path(work)
-        else:
-            print(f"Keeping work directory: {work}")
+    prepare_work_directory(task, work)
     if task.enabled("RUN_QSIPREP"):
         with task.stage("QSIPrep"):
             if status := run_qsiprep(task, work):
                 return status
-            remove_path(work)
+            clean_work_after_success(task, work)
     if not task.enabled("RUN_QSIRECON"):
         task.runtimes["QSIRecon"] = None
         task.complete()
@@ -196,9 +207,11 @@ def run_diffusion(task: Task) -> int:
         if status := run_qsirecon(task, work):
             return status
     with task.stage("Teardown"):
+        if status := teardown_qsirecon(task):
+            return status
+        clean_work_after_success(task, work)
         task.complete()
-        remove_path(work)
-        return teardown_qsirecon(task)
+    return 0
 
 
 def t1w_input(subject_dir: Path) -> tuple[Path, str]:
@@ -288,10 +301,7 @@ def run_fmriprep(task: Task, work: Path) -> int:
     ]
     if cfg.get("BIDS_FILTER_FILE"):
         command.extend(["--bids-filter-file", "/bids_filter.json"])
-    status = run_command(command)
-    for child in work.glob("fmriprep*"):
-        remove_path(child)
-    return status
+    return run_command(command)
 
 
 def run_xcpd(task: Task, work: Path) -> int:
@@ -304,7 +314,7 @@ def run_xcpd(task: Task, work: Path) -> int:
         "--file-format", "nifti", "--nuisance-regressors", "36P", "--smoothing", "0",
         "--atlases", *cfg["XCPD_ATLAS"].split(), "--disable-bandpass-filter",
         "--report-output-level", "subject", *task.resources(threads=2),
-        "--notrack", "-vv", "--work-dir", str(work), "--clean-workdir",
+        "--notrack", "-vv", "--work-dir", str(work),
     ]
     if cfg.get("XCPD_DESPIKE"):
         command.extend(["--despike", cfg["XCPD_DESPIKE"]])
@@ -338,17 +348,20 @@ def run_functional(task: Task) -> int:
     else:
         task.runtimes["FreeSurfer"] = None
 
+    if not prep:
+        task.runtimes["fMRIPrep"] = None
+        existing_derivatives(task, "FMRIPREP_OUT", "fMRIPrep")
+    prepare_work_directory(task, work)
     if prep:
         with task.stage("fMRIPrep"):
             status = run_fmriprep(task, work)
+            if status == 0:
+                clean_work_after_success(task, work)
         if status:
             if delete_prep_on_failure:
                 with task.stage("Teardown"):
                     remove_report_and_derivatives(task, "FMRIPREP_OUT")
             return status
-    else:
-        task.runtimes["fMRIPrep"] = None
-        existing_derivatives(task, "FMRIPREP_OUT", "fMRIPrep")
 
     if not task.enabled("RUN_XCPD"):
         task.runtimes["xcp_d"] = None
@@ -358,20 +371,18 @@ def run_functional(task: Task) -> int:
     with task.stage("xcp_d"):
         status = run_xcpd(task, work)
     with task.stage("Teardown"):
-        if status == 0:
-            if task.enabled("DELETE_XCPD_FUNC_NIFTI"):
-                remove_func_niftis(task.path("XCPD_OUT") / task.label)
-            task.complete()
-
-        remove_path(work)
         if status:
             if task.enabled("DELETE_XCPD_ON_FAILURE"):
                 remove_report_and_derivatives(task, "XCPD_OUT")
             if delete_prep_on_failure:
                 remove_report_and_derivatives(task, "FMRIPREP_OUT")
             return 1
+        if task.enabled("DELETE_XCPD_FUNC_NIFTI"):
+            remove_func_niftis(task.path("XCPD_OUT") / task.label)
         if prep:
             remove_path(task.path("FMRIPREP_OUT") / task.label)
+        clean_work_after_success(task, work)
+        task.complete()
     return 0
 
 

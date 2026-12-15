@@ -59,6 +59,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--work-dir", type=Path, default=DEFAULT_WORK)
     parser.add_argument(
+        "--keep-work-dir", action="store_true",
+        help="Keep each subject's work directory across stages and runs. Overrides recipe cleanup.",
+    )
+    parser.add_argument(
         "--templateflow-home", type=Path, default=DEFAULT_TEMPLATEFLOW,
         help="Shared TemplateFlow cache directory (default: %(default)s).",
     )
@@ -120,6 +124,8 @@ def prepare_plan(args: argparse.Namespace, base: Path, recipe: GroupRecipe) -> A
         work = absolute(args.work_dir)
         templateflow = absolute(args.templateflow_home)
         settings.update(WORK_DIR=str(work), TEMPLATEFLOW_HOME=str(templateflow))
+        if args.keep_work_dir:
+            settings["KEEP_WORKDIR"] = "yes"
         binds.append(directory_bind(work))
     if pipeline == "qsiprep":
         reference = args.sdc_anat_reference or settings["QSIPREP_SDC_ANAT_REFERENCE"]
@@ -260,6 +266,8 @@ def main(argv: list[str] | None = None) -> int:
             fail("--constraint applies to the qsiprep pipeline.")
         if args.sdc_anat_reference is not None and args.pipeline != "qsiprep":
             fail("--sdc-anat-reference applies to the qsiprep pipeline.")
+        if args.keep_work_dir and args.pipeline == "freesurfer":
+            fail("--keep-work-dir applies only to the qsiprep and fmriprep pipelines.")
         selected = {
             stage for stages in SKIP_FLAGS.values() for stage in stages
             if getattr(args, f"skip_{stage}")

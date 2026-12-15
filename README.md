@@ -75,6 +75,15 @@ templates, pass their IDs, for example `scripts/prefetch_templateflow.sh MNIInfa
 The script honors `TEMPLATEFLOW_HOME`. To use a custom cache for both prefetch
 and Slurm, pass the same `--templateflow-home PATH` to both commands.
 
+Both the functional and diffusion pipelines use `<work-dir>/sub-<id>` for
+intermediate files. By default, the launcher clears that directory at startup
+and after each successful stage. A failed stage leaves its work files in place.
+To resume with those files and clean up after success, set `work.clean: "no"`
+under `defaults` or a recipe group. To keep the directory throughout the run
+and after success, set `work.keep: "yes"` or pass `--keep-work-dir`. Retention
+takes precedence over `work.clean`. Derivative outputs follow the separate
+stage-specific settings.
+
 See `neuroimaging-slurm --help` for work directory and email overrides.
 
 Each array submission writes a JSON plan under `BASE_DIR/logs/`. Its first

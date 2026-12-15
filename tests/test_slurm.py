@@ -53,9 +53,8 @@ elif tool == "apptainer":
     if image == "qsirecon":
         (subject_dir / "tracks.tck.gz").touch()
         (subject_dir / "matrix.tsv").touch()
-    if image == "fmriprep":
-        work = Path(args[args.index("--work-dir") + 1])
-        (work / "fmriprep_wf").mkdir(parents=True)
+    work = Path(args[args.index("--work-dir") + 1])
+    (work / f"{image}_wf").mkdir(parents=True, exist_ok=True)
     if image == "xcpd":
         func = subject_dir / "ses-01/func"
         func.mkdir(parents=True, exist_ok=True)
@@ -296,21 +295,75 @@ groups:
         self.submit("fmriprep", "--config", str(config), "sub-001", "--skip-xcpd")
         self.assertTrue(self.templateflow.is_dir())
         self.assert_runtime_summary(self.worker(0), ("fMRIPrep",), skipped=("FreeSurfer", "xcp_d"))
+        work = self.work / "sub-001"
+        self.assertFalse(work.exists())
         self.assertTrue((self.base / "fmriprep/sub-001").exists())
         self.assertEqual((self.base / "logs/fmri/completed_fmriprep.txt").read_text(), "001\n")
         self.submit("fmriprep", "--config", str(config), "--skip-fmriprep")
+        work.mkdir()
+        (work / "from_previous_run").touch()
         failed = self.worker(1, expected=1, fail_image="xcpd")
         self.assert_runtime_summary(failed, ("xcp_d", "Teardown"), skipped=("fMRIPrep",))
+        self.assertFalse((work / "from_previous_run").exists())
+        self.assertTrue((work / "xcpd_wf").is_dir())
         for command in self.calls("apptainer"):
             self.assert_templateflow_bind(command, self.templateflow, "/opt/templateflow")
         self.assertTrue((self.base / "fmriprep/sub-001").exists())
         self.assertFalse((self.base / "xcpd/sub-001").exists())
         self.assertEqual((self.base / "logs/fmri/completed_subjects.txt").read_text(), "")
         self.worker(1)
+        self.assertFalse(work.exists())
         self.assertTrue((self.base / "fmriprep/sub-001").exists())
         func = self.base / "xcpd/sub-001/ses-01/func"
         self.assertEqual([file.name for file in func.iterdir()], ["clean.tsv"])
         self.assertEqual((self.base / "logs/fmri/completed_subjects.txt").read_text(), "001\n")
+
+    def test_functional_resume_and_cleanup_between_stages(self):
+        (self.base / "bids/sub-001").mkdir(parents=True)
+        work = self.work / "sub-001"
+        work.mkdir(parents=True)
+        (work / "from_previous_run").touch()
+        config = self.root / "resume.yaml"
+        config.write_text("defaults:\n  work:\n    clean: no\ngroups:\n  default: {}\n")
+        self.submit(
+            "fmriprep", "001", "--config", config, "--fmriprep-sif", self.root / "fmriprep.sif",
+            "--xcpd-sif", self.root / "xcpd.sif",
+        )
+        self.worker(0, expected=17, fail_image="fmriprep")
+        self.assertTrue((work / "from_previous_run").is_file())
+        self.assertTrue((work / "fmriprep_wf").is_dir())
+
+        self.worker(0, expected=1, fail_image="xcpd")
+        self.assertFalse((work / "from_previous_run").exists())
+        self.assertFalse((work / "fmriprep_wf").exists())
+        self.assertTrue((work / "xcpd_wf").is_dir())
+        self.assertNotIn("--clean-workdir", self.calls("apptainer")[-1])
+
+    def test_keep_work_across_successful_stages(self):
+        (self.base / "bids/sub-001").mkdir(parents=True)
+        config = self.root / "keep.yaml"
+        config.write_text("defaults:\n  work:\n    keep: yes\ngroups:\n  default: {}\n")
+        cases = (
+            ("fmriprep", "xcpd", ("--config", config)),
+            ("qsiprep", "qsirecon", ("--keep-work-dir",)),
+        )
+        for batch, (pipeline, second_stage, options) in enumerate(cases):
+            with self.subTest(pipeline=pipeline):
+                work_root = self.root / f"{pipeline}-work"
+                work = work_root / "sub-001"
+                work.mkdir(parents=True)
+                (work / "from_previous_run").touch()
+                self.submit(
+                    pipeline, "001", *options, "--work-dir", work_root,
+                    f"--{pipeline}-sif", self.root / f"{pipeline}.sif",
+                    f"--{second_stage}-sif", self.root / f"{second_stage}.sif",
+                )
+                self.worker(batch)
+                self.assertTrue((work / "from_previous_run").is_file())
+                self.assertTrue((work / f"{pipeline}_wf").is_dir())
+                self.assertTrue((work / f"{second_stage}_wf").is_dir())
+                if second_stage == "xcpd":
+                    self.assertNotIn("--clean-workdir", self.calls("apptainer")[-1])
 
     def test_freesurfer_module_and_container_modes(self):
         anat = self.base / "bids/sub-001/ses-01/anat"

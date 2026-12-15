@@ -30,6 +30,7 @@ PIPELINE_DEFAULTS: dict[str, dict[str, Any]] = {
         "RUN_QSIPREP": "yes",
         "RUN_QSIRECON": "yes",
         "CLEAN_WORKDIR": "yes",
+        "KEEP_WORKDIR": "no",
     },
     "fmriprep": {
         "PARTITION": "scavenge",
@@ -43,6 +44,8 @@ PIPELINE_DEFAULTS: dict[str, dict[str, Any]] = {
         "RUN_FMRIPREP": "yes",
         "RUN_XCPD": "yes",
         "RUN_FREESURFER": "no",
+        "CLEAN_WORKDIR": "yes",
+        "KEEP_WORKDIR": "no",
         "DELETE_FMRIPREP_ON_FAILURE": "no",
         "DELETE_XCPD_ON_FAILURE": "no",
         "DELETE_XCPD_FUNC_NIFTI": "no",
@@ -146,11 +149,13 @@ SECTION_KEYS = {
     },
     "work": {
         "clean": "CLEAN_WORKDIR",
+        "keep": "KEEP_WORKDIR",
     },
 }
 
 YES_NO_KEYS = {
     "CLEAN_WORKDIR": "work.clean",
+    "KEEP_WORKDIR": "work.keep",
     "DELETE_QSIPREP": "qsirecon.delete_qsiprep",
     "RUN_FREESURFER": "fmriprep.run_freesurfer",
     "RUN_XCPD": "xcpd.run",

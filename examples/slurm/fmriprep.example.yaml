@@ -21,6 +21,12 @@ defaults:
     time: "3:00:00"
     # Default concurrency comes from the pipeline settings.
     max_concurrent: 128
+  work:
+    # Set no to reuse existing subject work at startup and clean up after success.
+    clean: "yes"
+    # Set yes to keep work at startup, between stages, and after success.
+    # This overrides clean. The CLI equivalent is --keep-work-dir.
+    keep: "no"
   fmriprep:
     # yes | no  — skip fMRIPrep and run xcp_d on existing fmriprep/ derivatives
     run: "yes"
