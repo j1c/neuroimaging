@@ -313,7 +313,7 @@ def run_xcpd(task: Task, work: Path) -> int:
         "--input-type", cfg["XCPD_INPUT_TYPE"], "--skip", *cfg["XCPD_SKIP"].split(),
         "--file-format", "nifti", "--nuisance-regressors", "36P", "--smoothing", "0",
         "--atlases", *cfg["XCPD_ATLAS"].split(), "--disable-bandpass-filter",
-        "--report-output-level", "subject", *task.resources(threads=2),
+        "--report-output-level", "subject", *task.resources(threads=1),
         "--notrack", "-vv", "--work-dir", str(work),
     ]
     if cfg.get("XCPD_DESPIKE"):
