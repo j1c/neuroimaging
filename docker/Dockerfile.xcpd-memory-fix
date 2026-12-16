@@ -1,0 +1,27 @@
+# syntax=docker/dockerfile:1
+# Build from the neuroimaging repository root:
+# docker build --platform=linux/amd64 -f docker/Dockerfile.xcpd-memory-fix -t jaewonc78/xcp_d:float32 docker
+
+FROM ghcr.io/astral-sh/uv:0.13.10@sha256:e6f7bcfb74272969c1540d61db9dca207e65d348554ffd7bf4398495d88f8c9f AS uv
+
+# Upstream 2cbeed4, the parent of the fork's float32 change.
+FROM docker.io/pennlinc/xcp_d:unstable@sha256:a760428763acec36ee24aa2243a34671bcb99a109dc660782e29532aeab40039
+
+ARG XCPD_COMMIT=5f4de28b24fd973d1fd49670a6e05f720fec07fd
+
+LABEL org.opencontainers.image.source="https://github.com/j1c/xcp_d" \
+      org.opencontainers.image.revision="${XCPD_COMMIT}" \
+      org.label-schema.vcs-url="https://github.com/j1c/xcp_d" \
+      org.label-schema.vcs-ref="${XCPD_COMMIT}"
+
+# hatch-vcs needs the upstream release tag to calculate the fork's version.
+RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+    --mount=type=tmpfs,target=/tmp/xcpd-src \
+    git clone --quiet https://github.com/j1c/xcp_d.git /tmp/xcpd-src \
+    && git -C /tmp/xcpd-src checkout --quiet --detach "${XCPD_COMMIT}" \
+    && git -C /tmp/xcpd-src fetch --quiet https://github.com/PennLINC/xcp_d.git tag 26.3.0 \
+    && uv pip install --python /app/.pixi/envs/xcp-d/bin/python \
+        --no-cache --no-deps --force-reinstall \
+        /tmp/xcpd-src
+
+RUN /app/.pixi/envs/xcp-d/bin/xcp_d --version
