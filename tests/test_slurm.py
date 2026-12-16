@@ -247,9 +247,11 @@ groups:
         self.assertIn("--array=0-2%96", arrays[1])
         self.assertIn("--array=0-1%96", arrays[2])
 
-    def test_hcp_discovery_uses_numeric_subject_directories_in_bids(self):
+    def test_hcp_discovery_preserves_mixed_subject_ids_in_bids(self):
         source = self.base / "bids"
-        for name in ("100307", "100206", "sub-100408", "logs", "100abc", "１２３"):
+        subject = "AABC-001_V1"
+        subjects = ["100206", "100307", "100abc", subject, "Participant", "１２３"]
+        for name in (*subjects, "sub-100408", "logs", "derivatives", ".staging"):
             (source / name / "MNINonLinear").mkdir(parents=True)
         (source / "100500").touch()
         cases = (("qsiprep", "qsirecon", "hcpya"), ("fmriprep", "xcpd", "hcp"))
@@ -269,8 +271,9 @@ groups:
 """)
                 self.submit(pipeline, "--config", config)
                 [path] = (self.base / "logs").rglob(f"array_{pipeline}_*.json")
-                self.assertEqual(ArrayPlan.read(path).subjects, ["100206", "100307"])
-                self.worker(batch, 1)
+                plan = ArrayPlan.read(path)
+                self.assertEqual(plan.subjects, subjects)
+                self.worker(batch, subjects.index(subject))
                 command = self.calls("apptainer")[-1]
                 start = command.index(str(image)) + 1
                 self.assertEqual(command[start:start + 2], [str(source), str(self.base / stage)])
@@ -278,11 +281,14 @@ groups:
                 source_binds = [bind for bind in binds if bind.startswith(f"{source}:")]
                 self.assertEqual(source_binds, [f"{source}:{source}:ro"])
                 self.assertEqual(command[command.index("--input-type") + 1], input_type)
-                self.assertEqual(command[command.index("--participant-label") + 1], "100307")
-                self.assert_work_dir(command, self.work, "sub-100307")
+                self.assertEqual(command[command.index("--participant-label") + 1], subject)
+                self.assert_work_dir(command, self.work, f"sub-{subject}")
                 self.assertFalse(any(str(self.base / pipeline) in bind for bind in binds))
                 self.assertFalse((self.base / pipeline).exists())
-                self.assertTrue((source / "100307/MNINonLinear").is_dir())
+                self.assertTrue((source / subject / "MNINonLinear").is_dir())
+                self.assertEqual(Path(plan.completed_log).read_text(), f"{subject}\n")
+                result = self.submit(pipeline, "--config", config, f"sub-{subject}")
+                self.assertIn("No arrays submitted.", result.stdout)
 
     def test_invalid_explicit_hcp_id_fails_before_submission(self):
         (self.base / "bids").mkdir()
@@ -292,7 +298,7 @@ groups:
             "qsiprep", "--skip-qsiprep", "--config", config, "sub-..",
             "--qsirecon-sif", self.root / "qsirecon.sif", expected=1,
         )
-        self.assertIn("HCP subject IDs must contain only ASCII digits", result.stderr)
+        self.assertIn("Invalid HCP subject", result.stderr)
         self.assertFalse(self.events.exists())
 
     def test_xcpd_only_discovers_fmriprep_derivatives_without_bids(self):

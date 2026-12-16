@@ -54,19 +54,24 @@ the launcher discovers subjects directly in the input directories below.
 | Skipped stage | Recipe setting | Subject directory |
 | --- | --- | --- |
 | QSIPrep | `qsirecon.input_type: qsiprep` | `BASE_DIR/qsiprep/sub-<id>/` |
-| QSIPrep | `qsirecon.input_type: hcpya` | `BASE_DIR/bids/<numeric_id>/` |
+| QSIPrep | `qsirecon.input_type: hcpya` | `BASE_DIR/bids/<id>/` |
 | fMRIPrep | `xcpd.input_type: fmriprep` | `BASE_DIR/fmriprep/sub-<id>/` |
-| fMRIPrep | `xcpd.input_type: hcp` | `BASE_DIR/bids/<numeric_id>/` |
+| fMRIPrep | `xcpd.input_type: hcp` | `BASE_DIR/bids/<id>/` |
 
 Skip QSIPrep with `qsiprep.run: "no"` or `--skip-qsiprep`. Skip fMRIPrep
 with `fmriprep.run: "no"` or `--skip-fmriprep`. When using existing QSIPrep
 or fMRIPrep derivatives, you need `BASE_DIR/bids/` only if you also enable
 FreeSurfer's `recon-all`.
 
-For both HCP modes, place numeric folders directly under `BASE_DIR/bids/`,
-for example `BASE_DIR/bids/100307/`. The launcher passes `BASE_DIR/bids/`
-to QSIRecon or XCP-D as the read-only input directory. Explicit IDs can use
-`100307` or `sub-100307`. The launcher ignores `qsirecon.delete_qsiprep` for HCP-YA.
+For both HCP modes, place subject folders directly under `BASE_DIR/bids/`.
+The launcher passes the full folder name, such as `100307` or `AABC-001_V1`,
+as the participant ID. You can also supply that ID with an optional `sub-`
+prefix on the command line or in JSON. Discovery skips files, hidden folders,
+`sub-*` BIDS folders, and the dataset directories `code`, `derivatives`, `logs`,
+`phenotype`, `sourcedata` and `stimuli`.
+
+The launcher mounts `BASE_DIR/bids/` read-only for QSIRecon and XCP-D and
+ignores `qsirecon.delete_qsiprep` for HCP-YA.
 
 Grouped JSON selects one Slurm array per group and requires a matching recipe
 key. Recipe groups inherit nested settings from `defaults`. Discovery, positional

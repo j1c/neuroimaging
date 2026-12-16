@@ -271,7 +271,11 @@ def load_subject_groups(
 
 
 def is_hcp_subject(name: str) -> bool:
-    return name.isascii() and name.isdecimal()
+    # Native HCP inputs use the folder name verbatim, including AABC visit IDs.
+    # A shared bids/ root can also contain BIDS subjects and dataset-level folders.
+    return not name.startswith((".", "sub-")) and name not in {
+        "code", "derivatives", "logs", "phenotype", "sourcedata", "stimuli",
+    }
 
 
 @dataclass(frozen=True)
@@ -283,7 +287,7 @@ class SubjectInput:
 
     def validate_subject(self, subject: str) -> None:
         if self.hcp and not is_hcp_subject(subject):
-            fail(f"HCP subject IDs must contain only ASCII digits (got {subject!r}).")
+            fail(f"Invalid HCP subject folder name: {subject!r}.")
 
 
 def subject_input(pipeline: str, settings: Mapping[str, Any]) -> SubjectInput:
@@ -306,7 +310,7 @@ def discover_subjects(input_dir: Path, *, hcp: bool = False) -> list[str]:
         if matches and entry.is_dir():
             subjects.append(bare_subject(entry.name))
     if not subjects:
-        expected = "numeric HCP directories" if hcp else "sub-* directories"
+        expected = "HCP subject directories without a sub- prefix" if hcp else "sub-* directories"
         fail(f"No subjects found in {input_dir}. Expected {expected}.")
     return subjects
 

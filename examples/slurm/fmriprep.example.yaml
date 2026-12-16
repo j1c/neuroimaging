@@ -54,7 +54,7 @@ defaults:
     sif: null
     # Use fmriprep for derivatives under BASE_DIR/fmriprep/sub-*.
     # For HCP, set fmriprep.run to "no" and input_type to hcp.
-    # XCP-D then reads BASE_DIR/bids/ with numeric directories such as 100307/.
+    # XCP-D reads BASE_DIR/bids/<id>/, e.g. 100307/ or AABC-001_V1/.
     input_type: fmriprep
     # Space-separated xcp_d --skip flags
     skip: "alff reho"
