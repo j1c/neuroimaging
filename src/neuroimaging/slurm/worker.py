@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from time import monotonic
 
-from .config import ResolveError, bare_subject
+from .config import ResolveError, bare_subject, subject_input
 from .state import ArrayPlan, record_completed
 
 
@@ -25,8 +25,10 @@ class Task:
     def __init__(self, plan: ArrayPlan, index: int):
         self.plan = plan
         self.cfg = plan.settings
+        self.source = subject_input(plan.pipeline, self.cfg)
         self.index = index
         self.subject = bare_subject(plan.subjects[index])
+        self.source.validate_subject(self.subject)
         self.label = f"sub-{self.subject}"
         self.runtimes: dict[str, timedelta | None] = {}
 
@@ -35,6 +37,10 @@ class Task:
 
     def enabled(self, key: str) -> bool:
         return self.cfg.get(key) == "yes"
+
+    @property
+    def downstream_input_key(self) -> str:
+        return "BIDS_DIR" if self.source.hcp else f"{self.plan.pipeline.upper()}_OUT"
 
     def container(self, image: str, *flags: str) -> list[str]:
         return ["apptainer", "run", "--cleanenv", *flags, "--bind", self.cfg["BINDS"], self.cfg[image]]
@@ -87,11 +93,11 @@ def remove_report_and_derivatives(task: Task, output: str) -> None:
     remove_path(root / f"{task.label}.html")
 
 
-def existing_derivatives(task: Task, output: str, pipeline: str) -> None:
-    path = task.path(output) / task.label
+def existing_input(task: Task, pipeline: str) -> None:
+    path = task.path(task.downstream_input_key) / (task.subject if task.source.hcp else task.label)
     if not path.is_dir():
-        raise ResolveError(f"Cannot skip {pipeline}. Its derivatives are missing: {path}")
-    print(f"Skipping {pipeline}. Using existing derivatives at {path}")
+        raise ResolveError(f"Cannot skip {pipeline}. {task.source.label} missing: {path}")
+    print(f"Skipping {pipeline}. Using {task.source.label} at {path}")
 
 
 def prepare_work_directory(task: Task, work: Path) -> None:
@@ -150,7 +156,7 @@ def run_qsirecon(task: Task, work: Path) -> int:
     cfg = task.cfg
     return run_command([
         *task.container("QSIRECON_SIF", "--contain", "--env", f"TEMPLATEFLOW_HOME={cfg['TEMPLATEFLOW_HOME']}"),
-        *task.participant("QSIPREP_OUT", "QSIRECON_OUT"),
+        *task.participant(task.downstream_input_key, "QSIRECON_OUT"),
         *task.resources(),
         "--fs-license-file", cfg["FS_LICENSE"],
         "--fs-subjects-dir", cfg["FREESURFER_DIR"],
@@ -182,7 +188,7 @@ def teardown_qsirecon(task: Task) -> int:
                     path.unlink()
                     deleted += 1
     print(f"Removed {deleted} tractography or exemplar files from {output}")
-    if task.enabled("DELETE_QSIPREP"):
+    if task.enabled("DELETE_QSIPREP") and not task.source.hcp:
         remove_report_and_derivatives(task, "QSIPREP_OUT")
     return 0
 
@@ -191,7 +197,7 @@ def run_diffusion(task: Task) -> int:
     work = task.path("WORK_DIR") / task.label
     if not task.enabled("RUN_QSIPREP"):
         task.runtimes["QSIPrep"] = None
-        existing_derivatives(task, "QSIPREP_OUT", "QSIPrep")
+        existing_input(task, "QSIPrep")
     prepare_work_directory(task, work)
     if task.enabled("RUN_QSIPREP"):
         with task.stage("QSIPrep"):
@@ -308,7 +314,7 @@ def run_xcpd(task: Task, work: Path) -> int:
     cfg = task.cfg
     command = [
         *task.container("XCPD_SIF", "--containall", "--env", "TEMPLATEFLOW_HOME=/opt/templateflow"),
-        *task.participant("FMRIPREP_OUT", "XCPD_OUT"),
+        *task.participant(task.downstream_input_key, "XCPD_OUT"),
         "--fs-license-file", LICENSE_IN_CONTAINER, "--mode", "linc",
         "--input-type", cfg["XCPD_INPUT_TYPE"], "--skip", *cfg["XCPD_SKIP"].split(),
         "--file-format", "nifti", "--nuisance-regressors", "36P", "--smoothing", "0",
@@ -341,6 +347,9 @@ def run_functional(task: Task) -> int:
     prep = task.enabled("RUN_FMRIPREP")
     delete_prep_on_failure = prep and task.enabled("DELETE_FMRIPREP_ON_FAILURE")
     work = task.path("WORK_DIR") / task.label
+    if not prep:
+        task.runtimes["fMRIPrep"] = None
+        existing_input(task, "fMRIPrep")
     if task.enabled("RUN_FREESURFER"):
         with task.stage("FreeSurfer"):
             if status := run_freesurfer(task, standalone=False):
@@ -348,9 +357,6 @@ def run_functional(task: Task) -> int:
     else:
         task.runtimes["FreeSurfer"] = None
 
-    if not prep:
-        task.runtimes["fMRIPrep"] = None
-        existing_derivatives(task, "FMRIPREP_OUT", "fMRIPrep")
     prepare_work_directory(task, work)
     if prep:
         with task.stage("fMRIPrep"):

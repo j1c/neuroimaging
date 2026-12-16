@@ -13,6 +13,7 @@ from .config import (
     ResolveError,
     fail,
     resolve_groups,
+    subject_input,
 )
 from .state import ArrayPlan, completed_subjects
 
@@ -115,12 +116,15 @@ def positive_int(value: object, key: str) -> int:
 def prepare_plan(args: argparse.Namespace, base: Path, recipe: GroupRecipe) -> ArrayPlan:
     pipeline = args.pipeline
     settings = recipe.settings.copy()
+    source = subject_input(pipeline, settings)
     bids, fs_dir = base / "bids", base / "freesurfer"
     license_path = require_recipe_file(
         args.fs_license, settings.get("FS_LICENSE"), "--fs-license", "freesurfer.license",
     )
     settings.update(BIDS_DIR=str(bids), FREESURFER_DIR=str(fs_dir), FS_LICENSE=str(license_path))
     binds = [directory_bind(fs_dir)]
+    if source.needs_bids:
+        binds.append(directory_bind(bids, readonly=True))
     completion_name = "completed_subjects.txt"
     recipe_work_dir = settings.pop("WORK_DIR", base / "work")
     if pipeline != "freesurfer":
@@ -133,21 +137,24 @@ def prepare_plan(args: argparse.Namespace, base: Path, recipe: GroupRecipe) -> A
         if args.keep_work_dir:
             settings["KEEP_WORKDIR"] = "yes"
         binds.append(directory_bind(work))
+        if not source.hcp:
+            prep = base / pipeline
+            settings[f"{pipeline.upper()}_OUT"] = str(prep)
+            binds.append(directory_bind(prep))
     if pipeline == "qsiprep":
         reference = args.sdc_anat_reference or settings["QSIPREP_SDC_ANAT_REFERENCE"]
         if reference not in QSIPREP_SDC_ANAT_REFERENCE_CHOICES:
             choices = ", ".join(QSIPREP_SDC_ANAT_REFERENCE_CHOICES)
             fail(f"qsiprep.sdc_anat_reference must be one of {choices} (got {reference!r}).")
         settings["QSIPREP_SDC_ANAT_REFERENCE"] = reference
-        prep, recon = base / "qsiprep", base / "qsirecon"
-        settings.update(QSIPREP_OUT=str(prep), QSIRECON_OUT=str(recon))
+        recon = base / "qsirecon"
+        settings["QSIRECON_OUT"] = str(recon)
         binds.extend([
-            directory_bind(prep), directory_bind(recon),
+            directory_bind(recon),
             f"{license_path}:{license_path}:ro", f"{license_path}:/opt/freesurfer/license.txt",
             directory_bind(templateflow),
         ])
         if settings["RUN_QSIPREP"] == "yes":
-            binds.append(directory_bind(bids, readonly=True))
             gpu = settings.get("QSIPREP_GPU")
             if gpu and gpu != "none":
                 settings["SBATCH_GPUS"] = 1
@@ -163,19 +170,19 @@ def prepare_plan(args: argparse.Namespace, base: Path, recipe: GroupRecipe) -> A
         if args.constraint is not None:
             settings["SBATCH_CONSTRAINTS"] = args.constraint
     elif pipeline == "fmriprep":
-        prep, xcpd = base / "fmriprep", base / "xcpd"
-        settings.update(FMRIPREP_OUT=str(prep), XCPD_OUT=str(xcpd))
+        xcpd = base / "xcpd"
+        settings["XCPD_OUT"] = str(xcpd)
         binds.extend([
-            directory_bind(bids, readonly=True), directory_bind(prep), directory_bind(xcpd),
+            directory_bind(xcpd),
             f"{license_path}:/opt/freesurfer/license.txt", f"{templateflow}:/opt/templateflow",
         ])
-        if settings.get("BIDS_FILTER_FILE"):
+        if settings["RUN_FMRIPREP"] == "yes" and settings.get("BIDS_FILTER_FILE"):
             filter_path = require_file(settings["BIDS_FILTER_FILE"], "BIDS filter")
             binds.append(f"{filter_path}:/bids_filter.json:ro")
         if settings["RUN_XCPD"] == "no":
             completion_name = "completed_fmriprep.txt"
     else:
-        binds.extend([directory_bind(bids, readonly=True), f"{license_path}:/opt/freesurfer/license.txt:ro"])
+        binds.append(f"{license_path}:/opt/freesurfer/license.txt:ro")
         completion_name = "completed_freesurfer.txt"
 
     for stage in SKIP_FLAGS[pipeline]:

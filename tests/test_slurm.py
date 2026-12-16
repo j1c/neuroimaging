@@ -212,7 +212,7 @@ groups:
 
     def test_qsirecon_only_uses_derivatives_and_keeps_queued_subject_indices(self):
         prep = self.base / "qsiprep"
-        for label in ("sub-002", "sub-004"):
+        for label in ("sub-002", "sub-004", "100307"):
             (prep / label).mkdir(parents=True)
         (prep / "sub-report.html").touch()
         config = self.root / "recon.yaml"
@@ -247,11 +247,102 @@ groups:
         self.assertIn("--array=0-2%96", arrays[1])
         self.assertIn("--array=0-1%96", arrays[2])
 
+    def test_hcp_discovery_uses_numeric_subject_directories_in_bids(self):
+        source = self.base / "bids"
+        for name in ("100307", "100206", "sub-100408", "logs", "100abc", "１２３"):
+            (source / name / "MNINonLinear").mkdir(parents=True)
+        (source / "100500").touch()
+        cases = (("qsiprep", "qsirecon", "hcpya"), ("fmriprep", "xcpd", "hcp"))
+        for batch, (pipeline, stage, input_type) in enumerate(cases):
+            with self.subTest(input_type=input_type):
+                image = self.root / f"{stage}.sif"
+                config = self.root / f"{stage}.yaml"
+                config.write_text(f"""
+defaults:
+  {pipeline}:
+    run: no
+  {stage}:
+    input_type: {input_type}
+    sif: {image}
+groups:
+  default: {{}}
+""")
+                self.submit(pipeline, "--config", config)
+                [path] = (self.base / "logs").rglob(f"array_{pipeline}_*.json")
+                self.assertEqual(ArrayPlan.read(path).subjects, ["100206", "100307"])
+                self.worker(batch, 1)
+                command = self.calls("apptainer")[-1]
+                start = command.index(str(image)) + 1
+                self.assertEqual(command[start:start + 2], [str(source), str(self.base / stage)])
+                binds = command[command.index("--bind") + 1].split(",")
+                source_binds = [bind for bind in binds if bind.startswith(f"{source}:")]
+                self.assertEqual(source_binds, [f"{source}:{source}:ro"])
+                self.assertEqual(command[command.index("--input-type") + 1], input_type)
+                self.assertEqual(command[command.index("--participant-label") + 1], "100307")
+                self.assert_work_dir(command, self.work, "sub-100307")
+                self.assertFalse(any(str(self.base / pipeline) in bind for bind in binds))
+                self.assertFalse((self.base / pipeline).exists())
+                self.assertTrue((source / "100307/MNINonLinear").is_dir())
+
+    def test_invalid_explicit_hcp_id_fails_before_submission(self):
+        (self.base / "bids").mkdir()
+        config = self.root / "hcp.yaml"
+        config.write_text("groups:\n  default:\n    qsirecon:\n      input_type: hcpya\n")
+        result = self.submit(
+            "qsiprep", "--skip-qsiprep", "--config", config, "sub-..",
+            "--qsirecon-sif", self.root / "qsirecon.sif", expected=1,
+        )
+        self.assertIn("HCP subject IDs must contain only ASCII digits", result.stderr)
+        self.assertFalse(self.events.exists())
+
+    def test_xcpd_only_discovers_fmriprep_derivatives_without_bids(self):
+        prep = self.base / "fmriprep"
+        (prep / "sub-002").mkdir(parents=True)
+        (prep / "100307").mkdir()
+        self.submit("fmriprep", "--skip-fmriprep", "--xcpd-sif", self.root / "xcpd.sif")
+        self.assertIn("--array=0-0%96", self.calls("sbatch")[0])
+        self.worker(0)
+        [command] = self.calls("apptainer")
+        self.assertIn(str(prep), command)
+        self.assertEqual(command[command.index("--participant-label") + 1], "002")
+        self.assertFalse(any(str(self.base / "bids") in arg for arg in command))
+        self.assertTrue((prep / "sub-002").is_dir())
+
+    def test_xcpd_with_freesurfer_still_requires_bids(self):
+        (self.base / "fmriprep/sub-002").mkdir(parents=True)
+        config = self.root / "recon_all.yaml"
+        config.write_text("""
+groups:
+  default:
+    fmriprep: {run: no, run_freesurfer: yes}
+    freesurfer: {mode: apptainer}
+""")
+        options = (
+            "--config", config, "--freesurfer-sif", self.root / "freesurfer.sif",
+            "--xcpd-sif", self.root / "xcpd.sif",
+        )
+        result = self.submit("fmriprep", *options, expected=1)
+        self.assertIn("BIDS directory not found", result.stderr)
+        self.assertFalse(self.events.exists())
+
+        bids = self.base / "bids"
+        (bids / "sub-001").mkdir(parents=True)
+        (bids / "sub-002/anat").mkdir(parents=True)
+        (bids / "sub-002/anat/sub-002_T1w.nii.gz").touch()
+        self.submit("fmriprep", *options)
+        self.worker(0)
+        fs, xcpd = self.calls("apptainer")
+        self.assertIn(f"{bids}:{bids}:ro", fs[fs.index("--bind") + 1].split(","))
+        self.assertEqual(xcpd[xcpd.index("--participant-label") + 1], "002")
+
     def test_grouped_toml_sets_stage_resource_and_constraint_per_array(self):
         (self.base / "bids/sub-001").mkdir(parents=True)
         (self.base / "qsiprep/sub-002").mkdir(parents=True)
+        (self.base / "bids/100307").mkdir()
+        (self.base / "bids/sub-100307").mkdir()
+        (self.base / "qsiprep/sub-100307").mkdir()
         subjects = self.root / "groups.json"
-        subjects.write_text('{"prepare": ["sub-001"], "reconstruct": ["002"]}')
+        subjects.write_text('{"prepare": ["sub-001"], "reconstruct": ["002"], "hcp": ["sub-100307"]}')
         config = self.root / "mixed.toml"
         config.write_text(f"""
 [defaults.slurm]
@@ -265,17 +356,30 @@ sif = "{self.root / 'qsirecon.sif'}"
 run = false
 [groups.reconstruct.qsiprep]
 run = false
+[groups.hcp.qsiprep]
+run = false
+[groups.hcp.qsirecon]
+input_type = "hcpya"
+delete_qsiprep = true
 """)
         self.submit("qsiprep", "--subjects", str(subjects), "--config", str(config), "--constraint=")
         self.assertTrue(self.templateflow.is_dir())
-        prep_args, recon_args = self.calls("sbatch")
+        prep_args, recon_args, hcp_args = self.calls("sbatch")
         self.assertIn("--gpus=1", prep_args)
         self.assertNotIn("--gpus=1", recon_args)
-        self.assertFalse(any(arg.startswith("--constraint=") for arg in prep_args + recon_args))
+        for args in (prep_args, recon_args, hcp_args):
+            self.assertFalse(any(arg.startswith("--constraint=") for arg in args))
         self.assert_runtime_summary(self.worker(0), ("QSIPrep",), skipped=("QSIRecon",))
         self.assert_runtime_summary(self.worker(1), ("QSIRecon", "Teardown"), skipped=("QSIPrep",))
-        prep, recon = self.calls("apptainer")
-        for command in (prep, recon):
+        self.worker(2)
+        prep, recon, hcp = self.calls("apptainer")
+        self.assertEqual(hcp[hcp.index("--participant-label") + 1], "100307")
+        self.assertEqual(hcp[hcp.index("--input-type") + 1], "hcpya")
+        self.assertIn(str(self.base / "bids"), hcp)
+        self.assertTrue((self.base / "bids/100307").is_dir())
+        self.assertTrue((self.base / "bids/sub-100307").is_dir())
+        self.assertTrue((self.base / "qsiprep/sub-100307").is_dir())
+        for command in (prep, recon, hcp):
             self.assert_templateflow_bind(command, self.templateflow, self.templateflow)
         self.assertIn("--nv", prep)
         self.assertIn(str(self.base / "bids"), prep)
@@ -464,6 +568,7 @@ groups:
     def test_missing_required_paths_fail_before_submission(self):
         (self.base / "bids/sub-001").mkdir(parents=True)
         (self.base / "qsiprep/sub-001").mkdir(parents=True)
+        (self.base / "fmriprep/sub-001").mkdir(parents=True)
         result = self.submit("freesurfer", include_license=False, expected=1)
         self.assertIn("freesurfer.license is required", result.stderr)
         self.assertIn("--fs-license", result.stderr)

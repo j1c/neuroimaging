@@ -40,7 +40,7 @@ defaults:
     # Required. Set this path or pass --fs-license.
     license: null
   qsiprep:
-    # yes | no  — skip QSIPrep and run QSIRecon on existing qsiprep/ derivatives
+    # "yes" discovers bids/sub-*. Set "no" to run QSIRecon on existing inputs.
     run: "yes"
     # Output spaces (YAML list or space-delimited string); preserve 1.5 mm ACPC output.
     output_spaces: "acpc:res-1p5mm"
@@ -90,7 +90,9 @@ defaults:
     #   amico_noddi
     #   dipy_mapmri
     recon_spec: mrtrix_singleshell_ss3t_ACT-hsvs
-    # Input type for QSIRecon; use qsiprep when chaining from QSIPrep output
+    # Use qsiprep for derivatives under BASE_DIR/qsiprep/sub-*.
+    # For HCP-YA, set qsiprep.run to "no" and input_type to hcpya.
+    # QSIRecon then reads BASE_DIR/bids/ with numeric directories such as 100307/.
     input_type: qsiprep
     atlas: "4S156Parcels 4S256Parcels 4S456Parcels Gordon333Ext"
     # Required when this stage runs. Set this path or pass --qsirecon-sif.
@@ -98,6 +100,7 @@ defaults:
     # yes | no — delete qsiprep/sub-<id>/ and sub-<id>.html during teardown
     # after QSIRecon succeeds. Omit or null to follow qsiprep.run: delete when
     # this job ran QSIPrep, keep derivatives from an earlier QSIPrep run.
+    # Ignored when running QSIRecon alone on HCP-YA inputs.
     delete_qsiprep: null
 
 groups:
@@ -113,5 +116,5 @@ groups:
       max_concurrent: 128
     qsirecon:
       recon_spec: mrtrix_multishell_msmt_ACT-hsvs
-  # BIDS discovery, a flat subject list, or positional IDs use this key
+  # Subject discovery, a flat subject list, or positional IDs use this key
   default: {}

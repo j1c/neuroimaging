@@ -47,12 +47,30 @@ Set `qsiprep.sdc_anat_reference` under `defaults` or a recipe group, or pass
 groups. Use `none` to disable the anatomical fallback. The launcher pairs
 `invt1w` with `syn` and `t2w` with `unpile`. [QSIPrep correction options](https://qsiprep.readthedocs.io/en/latest/running.html#susceptibility-distortion-correction)
 
-With no subject list or positional labels, the CLI discovers `sub-*` folders in
-`BASE_DIR/bids/`. QSIRecon-only runs discover subjects in `BASE_DIR/qsiprep/`
-and require only those derivatives as pipeline input. Grouped JSON selects one
-Slurm array per group and requires a matching recipe key. Recipe groups inherit
-nested settings from `defaults`. Discovery, positional labels and flat JSON
-lists use `groups.default` when a recipe is supplied.
+With no subject list or positional labels, QSIPrep, fMRIPrep and standalone
+FreeSurfer discover `BASE_DIR/bids/sub-*` directories. When you skip preprocessing,
+the launcher discovers subjects directly in the input directories below.
+
+| Skipped stage | Recipe setting | Subject directory |
+| --- | --- | --- |
+| QSIPrep | `qsirecon.input_type: qsiprep` | `BASE_DIR/qsiprep/sub-<id>/` |
+| QSIPrep | `qsirecon.input_type: hcpya` | `BASE_DIR/bids/<numeric_id>/` |
+| fMRIPrep | `xcpd.input_type: fmriprep` | `BASE_DIR/fmriprep/sub-<id>/` |
+| fMRIPrep | `xcpd.input_type: hcp` | `BASE_DIR/bids/<numeric_id>/` |
+
+Skip QSIPrep with `qsiprep.run: "no"` or `--skip-qsiprep`. Skip fMRIPrep
+with `fmriprep.run: "no"` or `--skip-fmriprep`. When using existing QSIPrep
+or fMRIPrep derivatives, you need `BASE_DIR/bids/` only if you also enable
+FreeSurfer's `recon-all`.
+
+For both HCP modes, place numeric folders directly under `BASE_DIR/bids/`,
+for example `BASE_DIR/bids/100307/`. The launcher passes `BASE_DIR/bids/`
+to QSIRecon or XCP-D as the read-only input directory. Explicit IDs can use
+`100307` or `sub-100307`. The launcher ignores `qsirecon.delete_qsiprep` for HCP-YA.
+
+Grouped JSON selects one Slurm array per group and requires a matching recipe
+key. Recipe groups inherit nested settings from `defaults`. Discovery, positional
+labels and flat JSON lists use `groups.default` when a recipe is supplied.
 
 QSIPrep, QSIRecon, fMRIPrep and XCP-D share the submitting user's
 `~/.cache/templateflow` directory. The launcher creates it before submitting

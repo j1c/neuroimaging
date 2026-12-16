@@ -31,11 +31,11 @@ defaults:
     # This overrides clean. The CLI equivalent is --keep-work-dir.
     keep: "no"
   fmriprep:
-    # yes | no  — skip fMRIPrep and run xcp_d on existing fmriprep/ derivatives
+    # "yes" discovers bids/sub-*. Set "no" to run XCP-D on existing inputs.
     run: "yes"
     # Passed to --output-spaces
     spaces: MNI152NLin2009cAsym:res-2
-    # yes | no  — run recon-all before fMRIPrep
+    # recon-all needs a T1w under bids/sub-<id>/ even when skipping fMRIPrep.
     run_freesurfer: "no"
     # yes | no  — if fMRIPrep or xcp_d fails, delete this subject's fmriprep/
     # output (sub-<id>/ and sub-<id>.html). Only applies when fmriprep.run is
@@ -52,7 +52,9 @@ defaults:
     run: "yes"
     # Required when this stage runs. Set this path or pass --xcpd-sif.
     sif: null
-    # Usually fmriprep when chaining from fMRIPrep output
+    # Use fmriprep for derivatives under BASE_DIR/fmriprep/sub-*.
+    # For HCP, set fmriprep.run to "no" and input_type to hcp.
+    # XCP-D then reads BASE_DIR/bids/ with numeric directories such as 100307/.
     input_type: fmriprep
     # Space-separated xcp_d --skip flags
     skip: "alff reho"
@@ -77,5 +79,5 @@ defaults:
     sif: null
 
 groups:
-  # BIDS discovery, a flat JSON list, or positional IDs use this key
+  # Subject discovery, a flat JSON list, or positional IDs use this key
   default: {}

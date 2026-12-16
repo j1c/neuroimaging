@@ -270,13 +270,44 @@ def load_subject_groups(
     return False, {}
 
 
-def discover_subjects(input_dir: Path) -> list[str]:
+def is_hcp_subject(name: str) -> bool:
+    return name.isascii() and name.isdecimal()
+
+
+@dataclass(frozen=True)
+class SubjectInput:
+    folder: str
+    label: str
+    hcp: bool = False
+    needs_bids: bool = False
+
+    def validate_subject(self, subject: str) -> None:
+        if self.hcp and not is_hcp_subject(subject):
+            fail(f"HCP subject IDs must contain only ASCII digits (got {subject!r}).")
+
+
+def subject_input(pipeline: str, settings: Mapping[str, Any]) -> SubjectInput:
+    if pipeline == "qsiprep" and settings["RUN_QSIPREP"] == "no":
+        if settings["QSIRECON_INPUT_TYPE"] == "hcpya":
+            return SubjectInput("bids", "HCP-YA input", hcp=True, needs_bids=True)
+        return SubjectInput("qsiprep", "QSIPrep derivatives")
+    if pipeline == "fmriprep" and settings["RUN_FMRIPREP"] == "no":
+        if settings["XCPD_INPUT_TYPE"] == "hcp":
+            return SubjectInput("bids", "HCP input", hcp=True, needs_bids=True)
+        run_freesurfer = settings["RUN_FREESURFER"] == "yes"
+        return SubjectInput("fmriprep", "fMRIPrep derivatives", needs_bids=run_freesurfer)
+    return SubjectInput("bids", "BIDS", needs_bids=True)
+
+
+def discover_subjects(input_dir: Path, *, hcp: bool = False) -> list[str]:
     subjects = []
     for entry in sorted(input_dir.iterdir()):
-        if entry.is_dir() and entry.name.startswith("sub-"):
+        matches = is_hcp_subject(entry.name) if hcp else entry.name.startswith("sub-")
+        if matches and entry.is_dir():
             subjects.append(bare_subject(entry.name))
     if not subjects:
-        fail(f"No subjects found in {input_dir}")
+        expected = "numeric HCP directories" if hcp else "sub-* directories"
+        fail(f"No subjects found in {input_dir}. Expected {expected}.")
     return subjects
 
 
@@ -538,13 +569,17 @@ def resolve_groups(
         if stages and all(settings[flag] == "no" for flag, _ in stages):
             fail(f"Cannot skip both stages of {pipeline} for group {name!r}.")
 
-        derivatives = pipeline == "qsiprep" and settings["RUN_QSIPREP"] == "no"
-        input_dir = base / ("qsiprep" if derivatives else "bids")
+        source = subject_input(pipeline, settings)
+        input_dir = base / source.folder
         if not input_dir.is_dir():
-            label = "QSIPrep derivatives" if derivatives else "BIDS"
-            fail(f"{label} directory not found for group {name!r}: {input_dir}")
+            fail(f"{source.label} directory not found for group {name!r}: {input_dir}")
+        if source.needs_bids and source.folder != "bids" and not (base / "bids").is_dir():
+            fail(f"BIDS directory not found for FreeSurfer in group {name!r}: {base / 'bids'}")
         if discover:
-            subjects = discover_subjects(input_dir)
+            subjects = discover_subjects(input_dir, hcp=source.hcp)
+        else:
+            for subject in subjects:
+                source.validate_subject(subject)
         recipes.append(
             GroupRecipe(
                 name, name if grouped else "", list(dict.fromkeys(subjects)), settings
