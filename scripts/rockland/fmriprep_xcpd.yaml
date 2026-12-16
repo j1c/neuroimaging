@@ -21,6 +21,10 @@ defaults:
     time: "4:00:00"
     # Default concurrency comes from the pipeline settings.
     max_concurrent: 1
+  work:
+    # Both stages use <dir>/sub-<id>. Null uses BASE_DIR/work.
+    # Override per group or pass --work-dir for all selected groups.
+    dir: null
   fmriprep:
     # yes | no  — skip fMRIPrep and run xcp_d on existing fmriprep/ derivatives
     run: "no"

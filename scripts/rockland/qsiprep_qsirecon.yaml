@@ -27,8 +27,10 @@ defaults:
     # Default concurrency comes from the pipeline settings.
     max_concurrent: 1
   work:
-    # yes | no — if /work/sub-<id> exists, delete it before the pipeline starts.
-    # Default yes. Set no to keep a prior work directory and resume from it.
+    # Both stages use <dir>/sub-<id>. Null uses BASE_DIR/work.
+    # Override per group or pass --work-dir for all selected groups.
+    dir: null
+    # Set no to reuse existing subject work at startup and clean up after success.
     clean: "yes"
   freesurfer:
     # Required. Set this path or pass --fs-license.

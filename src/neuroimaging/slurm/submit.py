@@ -17,7 +17,6 @@ from .config import (
 from .state import ArrayPlan, completed_subjects
 
 
-DEFAULT_WORK = Path("~/scratch/work")
 DEFAULT_TEMPLATEFLOW = Path("~/.cache/templateflow")
 LOG_NAMES = {
     "qsiprep": ("qsi", "qsiprep_qsirecon"),
@@ -57,7 +56,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--fs-license", type=Path,
         help="Required FreeSurfer license file. Overrides freesurfer.license in the recipe.",
     )
-    parser.add_argument("--work-dir", type=Path, default=DEFAULT_WORK)
+    parser.add_argument(
+        "--work-dir", type=Path,
+        help="Override work.dir for all selected groups (default: BASE_DIR/work).",
+    )
     parser.add_argument(
         "--keep-work-dir", action="store_true",
         help="Keep each subject's work directory across stages and runs. Overrides recipe cleanup.",
@@ -120,8 +122,12 @@ def prepare_plan(args: argparse.Namespace, base: Path, recipe: GroupRecipe) -> A
     settings.update(BIDS_DIR=str(bids), FREESURFER_DIR=str(fs_dir), FS_LICENSE=str(license_path))
     binds = [directory_bind(fs_dir)]
     completion_name = "completed_subjects.txt"
+    recipe_work_dir = settings.pop("WORK_DIR", base / "work")
     if pipeline != "freesurfer":
-        work = absolute(args.work_dir)
+        work_dir = args.work_dir if args.work_dir is not None else recipe_work_dir
+        if not isinstance(work_dir, (str, Path)):
+            fail("work.dir must be a directory path or null.")
+        work = absolute(work_dir)
         templateflow = absolute(args.templateflow_home)
         settings.update(WORK_DIR=str(work), TEMPLATEFLOW_HOME=str(templateflow))
         if args.keep_work_dir:

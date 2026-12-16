@@ -148,6 +148,7 @@ SECTION_KEYS = {
         "license": "FS_LICENSE",
     },
     "work": {
+        "dir": "WORK_DIR",
         "clean": "CLEAN_WORKDIR",
         "keep": "KEEP_WORKDIR",
     },
@@ -396,7 +397,7 @@ def recipe_settings(recipe: Mapping[str, Any]) -> dict[str, Any]:
             if src not in block or block[src] is None:
                 continue
             value = block[src]
-            if dest == "BIDS_FILTER_FILE" and str(value).strip() in {
+            if dest in {"BIDS_FILTER_FILE", "WORK_DIR"} and str(value).strip() in {
                 "",
                 "none",
                 "None",

@@ -74,7 +74,7 @@ class SlurmTest(unittest.TestCase):
         self.license = self.root / "license.txt"
         self.license.touch()
         self.templateflow = self.root / ".cache" / "templateflow"
-        self.work = self.root / "work"
+        self.work = self.base / "work"
         self.launches = self.root / "launches"
         self.launches.mkdir()
         self.events = self.root / "calls.jsonl"
@@ -96,7 +96,7 @@ class SlurmTest(unittest.TestCase):
         result = subprocess.run(
             [
                 sys.executable, "-m", "neuroimaging.slurm.submit", pipeline, str(self.base),
-                *license_args, "--work-dir", str(self.work), "--mail-user=", *args,
+                *license_args, "--mail-user=", *args,
             ],
             env=self.env, capture_output=True, text=True,
         )
@@ -136,6 +136,11 @@ class SlurmTest(unittest.TestCase):
         self.assertIn(f"{cache}:{target}", binds)
         env_index = command.index(f"TEMPLATEFLOW_HOME={target}")
         self.assertEqual(command[env_index - 1], "--env")
+
+    def assert_work_dir(self, command, root, subject):
+        binds = command[command.index("--bind") + 1].split(",")
+        self.assertIn(f"{root}:{root}", binds)
+        self.assertEqual(command[command.index("--work-dir") + 1], str(root / subject))
 
     def test_qsiprep_sdc_reference_default_and_overrides(self):
         recipe = self.root / "sdc.yaml"
@@ -228,6 +233,7 @@ groups:
         self.worker(0, 1)
         [command] = self.calls("apptainer")
         self.assertEqual(command[command.index("--participant-label") + 1], "004")
+        self.assert_work_dir(command, self.work, "sub-004")
         self.assertIn(str(prep), command)
         self.assertFalse(any(str(self.base / "bids") in arg for arg in command))
         self.assertTrue((prep / "sub-004").is_dir())
@@ -281,6 +287,8 @@ run = false
         config = self.root / "fmri.yaml"
         config.write_text(f"""
 defaults:
+  work:
+    dir: none
   fmriprep:
     sif: {self.root / 'fmriprep.sif'}
     delete_on_failure: yes
@@ -308,6 +316,7 @@ groups:
         self.assertTrue((work / "xcpd_wf").is_dir())
         for command in self.calls("apptainer"):
             self.assert_templateflow_bind(command, self.templateflow, "/opt/templateflow")
+            self.assert_work_dir(command, self.work, "sub-001")
         self.assertTrue((self.base / "fmriprep/sub-001").exists())
         self.assertFalse((self.base / "xcpd/sub-001").exists())
         self.assertEqual((self.base / "logs/fmri/completed_subjects.txt").read_text(), "")
@@ -317,6 +326,50 @@ groups:
         func = self.base / "xcpd/sub-001/ses-01/func"
         self.assertEqual([file.name for file in func.iterdir()], ["clean.tsv"])
         self.assertEqual((self.base / "logs/fmri/completed_subjects.txt").read_text(), "001\n")
+
+    def test_work_dir_inheritance_override_and_null_for_both_pipelines(self):
+        (self.base / "bids").mkdir()
+        subjects = self.root / "groups.json"
+        subjects.write_text('{"inherited": ["001"], "custom": ["002"], "reset": ["003"]}')
+        config = self.root / "work.yaml"
+        config.write_text(f"""
+defaults:
+  work:
+    dir: ~/shared
+groups:
+  inherited: {{}}
+  custom:
+    work:
+      dir: {self.root / 'custom work'}
+  reset:
+    work:
+      dir: null
+""")
+        roots = (self.root / "shared", self.root / "custom work", self.work)
+        pipelines = (("qsiprep", "qsirecon"), ("fmriprep", "xcpd"))
+        for batch, (pipeline, second_stage) in enumerate(pipelines):
+            with self.subTest(pipeline=pipeline):
+                self.submit(
+                    pipeline, "--subjects", subjects, "--config", config,
+                    f"--{pipeline}-sif", self.root / f"{pipeline}.sif",
+                    f"--{second_stage}-sif", self.root / f"{second_stage}.sif",
+                )
+                for index, root in enumerate(roots):
+                    self.assertTrue(root.is_dir())
+                    self.worker(batch * len(roots) + index)
+                    for command in self.calls("apptainer")[-2:]:
+                        self.assert_work_dir(command, root, f"sub-{index + 1:03d}")
+
+    def test_invalid_work_dir_fails_before_submission(self):
+        (self.base / "bids/sub-001").mkdir(parents=True)
+        config = self.root / "invalid.yaml"
+        config.write_text("defaults:\n  work:\n    dir: [foo, bar]\ngroups:\n  default: {}\n")
+        result = self.submit(
+            "qsiprep", "--config", config, "--skip-qsirecon",
+            "--qsiprep-sif", self.root / "qsiprep.sif", expected=1,
+        )
+        self.assertIn("work.dir", result.stderr)
+        self.assertFalse(self.events.exists())
 
     def test_functional_resume_and_cleanup_between_stages(self):
         (self.base / "bids/sub-001").mkdir(parents=True)
@@ -440,20 +493,24 @@ defaults:
     license: {self.root / 'missing-license.txt'}
   qsirecon:
     sif: {self.root / 'missing-qsirecon.sif'}
+  work:
+    dir: {self.root / 'recipe work'}
 groups:
   default: {{}}
 """)
         image = self.root / "qsirecon.sif"
         cache = self.root / "custom cache"
+        work = self.root / "cli work"
         self.submit(
             "qsiprep", "--skip-qsiprep", "--config", str(config), "--qsirecon-sif", str(image),
-            "--templateflow-home", str(cache),
+            "--templateflow-home", str(cache), "--work-dir", work,
         )
         self.assertTrue(cache.is_dir())
         self.assertFalse(self.templateflow.exists())
         self.worker(0)
         [command] = self.calls("apptainer")
         self.assert_templateflow_bind(command, cache, cache)
+        self.assert_work_dir(command, work, "sub-001")
         self.assertIn(str(image), command)
         self.assertEqual(command[command.index("--fs-license-file") + 1], str(self.license))
         self.assertIn(f"{self.license}:{self.license}:ro", command[command.index("--bind") + 1])

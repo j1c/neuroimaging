@@ -75,9 +75,17 @@ templates, pass their IDs, for example `scripts/prefetch_templateflow.sh MNIInfa
 The script honors `TEMPLATEFLOW_HOME`. To use a custom cache for both prefetch
 and Slurm, pass the same `--templateflow-home PATH` to both commands.
 
-Both the functional and diffusion pipelines use `<work-dir>/sub-<id>` for
-intermediate files. By default, the launcher clears that directory at startup
-and after each successful stage. A failed stage leaves its work files in place.
+QSIPrep and QSIRecon share a work directory for each subject, as do fMRIPrep
+and XCP-D. By default, this is `BASE_DIR/work/sub-<id>`, where
+`BASE_DIR` is the dataset root passed to the launcher. Set `defaults.work.dir`
+to change the work root or `groups.<name>.work.dir` to override it per group.
+Omit the setting to inherit the default, or set it to `null` in YAML to use
+`BASE_DIR/work`. The CLI option `--work-dir PATH` overrides all selected groups.
+Use separate work roots when running both pipelines concurrently for the same
+subject so one job cannot clear the other's files.
+
+By default, the launcher clears the subject's work directory at startup and
+after each successful stage. A failed stage leaves its work files in place.
 To resume with those files and clean up after success, set `work.clean: "no"`
 under `defaults` or a recipe group. To keep the directory throughout the run
 and after success, set `work.keep: "yes"` or pass `--keep-work-dir`. Retention

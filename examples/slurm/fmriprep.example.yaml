@@ -22,6 +22,9 @@ defaults:
     # Default concurrency comes from the pipeline settings.
     max_concurrent: 128
   work:
+    # Both stages use <dir>/sub-<id>. Null uses BASE_DIR/work.
+    # Override per group or pass --work-dir for all selected groups.
+    dir: null
     # Set no to reuse existing subject work at startup and clean up after success.
     clean: "yes"
     # Set yes to keep work at startup, between stages, and after success.
